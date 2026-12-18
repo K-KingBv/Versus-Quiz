@@ -1,5 +1,4 @@
 const QUESTION_TIME = 15; // segundos por pregunta
-const QUESTIONS_PER_GAME = 5;
 
 const SUBJECT_LABELS = {
   todas: "Todas",
@@ -241,8 +240,9 @@ const MultiplayerAdapter = {
 
 const state = {
   allQuestions: FALLBACK_QUESTIONS.slice(),
-  sessionQuestions: [],
-  currentIndex: 0,
+  questionQueue: [],
+  currentQuestion: null,
+  questionNumber: 0,
   score: 0,
   correctCount: 0,
   streak: 0,
@@ -305,7 +305,7 @@ async function loadQuestions() {
       throw new Error("questions.json vacío o inválido");
     }
     state.allQuestions = data;
-    setStatusNote(`Banco cargado: ${data.length} preguntas listas.`);
+    setStatusNote(`Banco cargado: ${data.length} preguntas (modo infinito hasta fallar).`);
   } catch (err) {
     console.warn("Usando preguntas de respaldo:", err);
     state.allQuestions = FALLBACK_QUESTIONS.slice();
@@ -321,22 +321,31 @@ async function loadQuestions() {
   }
 }
 
-function buildSessionQuestions(subject, forcedIds = null) {
+function getSubjectPool(subject) {
   const basePool = state.allQuestions.length ? state.allQuestions : FALLBACK_QUESTIONS;
+  if (subject === "todas") return basePool;
+  const filtered = basePool.filter((q) => q.subject === subject);
+  return filtered.length ? filtered : basePool;
+}
 
+function refillQuestionQueue(subject, forcedIds = null) {
+  const pool = getSubjectPool(subject);
   if (Array.isArray(forcedIds) && forcedIds.length) {
-    const map = new Map(basePool.map((q, idx) => [q.id ?? idx, q]));
+    const map = new Map(pool.map((q, idx) => [q.id ?? idx, q]));
     const picked = forcedIds.map((id) => map.get(id)).filter(Boolean);
-    if (picked.length) return picked;
+    if (picked.length) {
+      state.questionQueue = shuffle(picked);
+      return;
+    }
   }
+  state.questionQueue = shuffle(pool);
+}
 
-  const pool =
-    subject === "todas"
-      ? basePool
-      : basePool.filter((q) => q.subject === subject);
-
-  const sourcePool = pool.length ? pool : basePool;
-  return shuffle(sourcePool).slice(0, Math.min(QUESTIONS_PER_GAME, sourcePool.length));
+function nextQuestionFromQueue() {
+  if (!state.questionQueue.length) {
+    refillQuestionQueue(state.subject);
+  }
+  return state.questionQueue.pop() || null;
 }
 
 async function startGame(mode, forcedIds = null) {
@@ -348,9 +357,10 @@ async function startGame(mode, forcedIds = null) {
     state.mode = mode;
     state.subject = $("subject-select") ? $("subject-select").value : "todas";
     state.playerName = $("player-name") ? ($("player-name").value.trim() || "Jugador") : "Jugador";
-    state.sessionQuestions = buildSessionQuestions(state.subject, forcedIds);
 
-    state.currentIndex = 0;
+    refillQuestionQueue(state.subject, forcedIds);
+    state.currentQuestion = null;
+    state.questionNumber = 0;
     state.score = 0;
     state.correctCount = 0;
     state.streak = 0;
@@ -362,14 +372,15 @@ async function startGame(mode, forcedIds = null) {
         if (localPlayer) localPlayer.name = state.playerName;
         MultiplayerAdapter.players.forEach((p) => (p.score = 0));
       } else if (!forcedIds) {
-        const ids = state.sessionQuestions.map((q, i) => q.id ?? i);
+        const pool = getSubjectPool(state.subject);
+        const ids = pool.map((q, i) => q.id ?? i);
         await MultiplayerAdapter.setGameStarted(ids, state.subject);
       }
     }
 
     const badge = $("mode-badge");
     if (badge) {
-      badge.textContent = mode === "versus" ? `Versus · ${MultiplayerAdapter.roomCode || "DEMO"}` : "Solitario";
+      badge.textContent = mode === "versus" ? `Versus · ${MultiplayerAdapter.roomCode || "DEMO"}` : "Solitario ∞";
       badge.classList.remove("hidden");
     }
 
@@ -400,13 +411,16 @@ function renderQuestion() {
   state.answered = false;
   state.timeLeft = QUESTION_TIME;
 
-  const q = state.sessionQuestions[state.currentIndex];
+  const q = nextQuestionFromQueue();
+  state.currentQuestion = q;
   if (!q) {
     endGame();
     return;
   }
 
-  $("hud-progress").textContent = `${state.currentIndex + 1} / ${state.sessionQuestions.length}`;
+  state.questionNumber += 1;
+
+  $("hud-progress").textContent = `#${state.questionNumber}`;
   $("hud-score").textContent = state.score;
   $("hud-streak").textContent = state.streak;
   $("question-subject").textContent = SUBJECT_LABELS[q.subject] || q.subject;
@@ -451,33 +465,41 @@ async function handleAnswer(selectedIndex) {
   state.answered = true;
   clearInterval(state.timerId);
 
-  const q = state.sessionQuestions[state.currentIndex];
+  const q = state.currentQuestion;
   const buttons = document.querySelectorAll(".option-btn");
-  buttons.forEach((btn, idx) => {
+  buttons.forEach((btn) => {
     btn.disabled = true;
-    if (idx === q.answerIndex) btn.classList.add("correct");
-    if (idx === selectedIndex && selectedIndex !== q.answerIndex) btn.classList.add("wrong");
   });
+
+  const timedOut = selectedIndex === -1;
+  const isCorrect = timedOut || selectedIndex === q.answerIndex;
+
+  if (timedOut) {
+    buttons.forEach((btn) => btn.classList.add("correct"));
+  } else if (isCorrect) {
+    buttons[selectedIndex].classList.add("correct");
+  } else {
+    buttons[selectedIndex].classList.add("wrong");
+  }
 
   const feedback = $("feedback-box");
   feedback.classList.remove("hidden");
 
   let earned = 0;
-  if (selectedIndex === q.answerIndex) {
-    const speedBonus = Math.round((state.timeLeft / QUESTION_TIME) * 100);
+  if (isCorrect) {
+    const speedBonus = timedOut ? 0 : Math.round((state.timeLeft / QUESTION_TIME) * 100);
     state.streak += 1;
     state.bestStreak = Math.max(state.bestStreak, state.streak);
     const streakBonus = (state.streak - 1) * 20;
     earned = 100 + speedBonus + streakBonus;
     state.score += earned;
     state.correctCount += 1;
-    feedback.textContent = `¡Correcto! +${earned} pts (base 100, rapidez +${speedBonus}, racha +${streakBonus}).`;
+    feedback.textContent = timedOut
+      ? `Tiempo agotado: cuenta como correcta. +${earned} pts (base 100, racha +${streakBonus}).`
+      : `¡Correcto! +${earned} pts (base 100, rapidez +${speedBonus}, racha +${streakBonus}).`;
   } else {
     state.streak = 0;
-    feedback.textContent =
-      selectedIndex === -1
-        ? `Tiempo agotado. La respuesta correcta era: "${q.options[q.answerIndex]}".`
-        : `Incorrecto. La respuesta correcta era: "${q.options[q.answerIndex]}".`;
+    feedback.textContent = "Incorrecto. Se acabó tu racha.";
   }
 
   if (state.mode === "versus") {
@@ -489,7 +511,10 @@ async function handleAnswer(selectedIndex) {
   $("hud-streak").textContent = state.streak;
 
   setTimeout(() => {
-    state.currentIndex += 1;
+    if (!isCorrect) {
+      endGame();
+      return;
+    }
     renderQuestion();
   }, 1500);
 }
@@ -498,7 +523,7 @@ function endGame() {
   clearInterval(state.timerId);
   showScreen("results");
   $("final-score").textContent = state.score;
-  $("final-correct").textContent = `${state.correctCount} / ${state.sessionQuestions.length}`;
+  $("final-correct").textContent = `${state.correctCount} / ${state.questionNumber}`;
   $("final-streak").textContent = state.bestStreak;
 
   const rankingBox = $("final-ranking");
@@ -514,7 +539,7 @@ function endGame() {
       )
       .join("");
   } else {
-    $("results-summary").textContent = `Materia: ${SUBJECT_LABELS[state.subject]}`;
+    $("results-summary").textContent = `Materia: ${SUBJECT_LABELS[state.subject]} · Racha finalizada`;
     rankingBox.classList.add("hidden");
   }
 }
