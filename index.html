@@ -10,7 +10,7 @@
   <main class="app">
     <header class="topbar">
       <h1>Trivia<span>Versus</span></h1>
-      <span id="mode-badge" class="badge hidden">Solitario</span>
+      <span id="mode-badge" class="badge hidden">Solitario ∞</span>
     </header>
 
     <!-- PANTALLA 1: INICIO -->
@@ -25,6 +25,9 @@
           <option value="historia">Historia</option>
           <option value="ciencias">Ciencias</option>
           <option value="tecnologia">Tecnología</option>
+          <option value="anime">Anime</option>
+          <option value="videojuegos">Videojuegos</option>
+          <option value="peliculas">Películas</option>
         </select>
       </div>
 
@@ -33,17 +36,19 @@
         <input id="player-name" type="text" maxlength="16" placeholder="Ej: Alex" value="Jugador" />
       </div>
 
+      <p id="data-status" class="status-note">Cargando archivos de asignaturas...</p>
+
       <div class="actions">
-        <button id="btn-solo" class="btn primary">Jugar Solitario</button>
+        <button id="btn-solo" class="btn primary" disabled>Jugar Solitario</button>
         <button id="btn-multi-open" class="btn secondary">Modo Versus (Amigos)</button>
       </div>
     </section>
 
-    <!-- PANTALLA 2: LOBBY MULTIJUGADOR (ESTRUCTURA LISTA) -->
+    <!-- PANTALLA 2: LOBBY MULTIJUGADOR -->
     <section id="screen-lobby" class="card hidden">
       <h2>Sala Versus</h2>
       <p class="subtitle">
-        Interfaz lista para sincronizar en tiempo real. Puedes probar la vista de sala o conectar tu backend en <code>app.js</code>.
+        Crea una sala o únete con código. Cuando conectes Firebase en <code>app.js</code>, la partida se sincronizará en vivo.
       </p>
 
       <div class="lobby-grid">
@@ -60,7 +65,7 @@
       <div id="lobby-status" class="status-box hidden">
         <div><strong>Sala:</strong> <span id="active-room-code">------</span></div>
         <div class="players-list" id="lobby-players"></div>
-        <button id="btn-start-versus" class="btn primary full">Iniciar partida (Demo local)</button>
+        <button id="btn-start-versus" class="btn primary full" disabled>Iniciar partida (Demo local)</button>
       </div>
 
       <button id="btn-back-home" class="btn ghost">← Volver</button>
@@ -71,7 +76,7 @@
       <div class="hud">
         <div class="hud-item">
           <span class="label">Pregunta</span>
-          <strong id="hud-progress">1 / 5</strong>
+          <strong id="hud-progress">#1</strong>
         </div>
         <div class="hud-item">
           <span class="label">Tiempo</span>
