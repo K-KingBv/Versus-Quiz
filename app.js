@@ -55,8 +55,8 @@ const FALLBACK_QUESTIONS = [
 ];
 
 const FIREBASE_CONFIG = {
-  enabled: false,
-  databaseURL: ""
+  enabled: true,
+  databaseURL: "https://triviaversus-default-rtdb.firebaseio.com"
 };
 
 const MultiplayerAdapter = {
