@@ -17,16 +17,34 @@ const FALLBACK_QUESTIONS = [
     answerIndex: 1
   },
   {
+    subject: "matematicas",
+    question: "Si un triángulo tiene ángulos de 50° y 60°, ¿cuánto mide el tercero?",
+    options: ["60°", "70°", "80°", "90°"],
+    answerIndex: 1
+  },
+  {
     subject: "historia",
     question: "¿En qué año llegó Cristóbal Colón a América?",
     options: ["1482", "1492", "1502", "1519"],
     answerIndex: 1
   },
   {
+    subject: "historia",
+    question: "¿Qué civilización construyó Machu Picchu?",
+    options: ["Azteca", "Maya", "Inca", "Olmeca"],
+    answerIndex: 2
+  },
+  {
     subject: "ciencias",
     question: "¿Cuál es el símbolo químico del sodio?",
     options: ["So", "Sd", "Na", "S"],
     answerIndex: 2
+  },
+  {
+    subject: "ciencias",
+    question: "¿Qué planeta del sistema solar es conocido como el planeta rojo?",
+    options: ["Venus", "Marte", "Júpiter", "Mercurio"],
+    answerIndex: 1
   },
   {
     subject: "tecnologia",
@@ -38,52 +56,177 @@ const FALLBACK_QUESTIONS = [
       "Home Textual Markup Logic"
     ],
     answerIndex: 0
+  },
+  {
+    subject: "tecnologia",
+    question: "¿Cuál de estos protocolos se usa para cifrar páginas web?",
+    options: ["HTTP", "FTP", "HTTPS", "SMTP"],
+    answerIndex: 2
   }
 ];
 
 /**
- * Adaptador de multijugador (estructura lista para conectar Firebase Realtime DB,
- * Supabase Realtime o WebSockets en la siguiente fase).
+ * Base para Firebase Realtime Database (compat / REST o SDK modular).
+ * Deja FIREBASE_CONFIG.databaseURL vacío para usar el modo demo local.
  */
+const FIREBASE_CONFIG = {
+  enabled: false,
+  databaseURL: "" // Ej: "https://tu-proyecto-default-rtdb.firebaseio.com"
+};
+
 const MultiplayerAdapter = {
-  isConnected: false,
   roomCode: null,
+  playerId: null,
   players: [],
+  listeners: [],
+  pollTimer: null,
 
   generateCode() {
     const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     return Array.from({ length: 6 }, () => chars[Math.floor(Math.random() * chars.length)]).join("");
   },
 
-  createRoom(hostName) {
+  getPlayerId() {
+    if (!this.playerId) {
+      this.playerId = `p_${Math.random().toString(36).slice(2, 9)}`;
+    }
+    return this.playerId;
+  },
+
+  roomUrl(roomCode, path = "") {
+    const base = FIREBASE_CONFIG.databaseURL.replace(/\/+$/, "");
+    return `${base}/rooms/${roomCode}${path}.json`;
+  },
+
+  async createRoom(hostName) {
     this.roomCode = this.generateCode();
+    const id = this.getPlayerId();
+    const host = { id, name: hostName, score: 0, isHost: true };
+
+    if (FIREBASE_CONFIG.enabled && FIREBASE_CONFIG.databaseURL) {
+      const payload = {
+        createdAt: Date.now(),
+        status: "lobby",
+        players: { [id]: host }
+      };
+      await fetch(this.roomUrl(this.roomCode), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      this.startPolling((room) => {
+        this.players = Object.values(room?.players || {});
+        this.emit("roomUpdate", { roomCode: this.roomCode, players: this.players, room });
+      });
+      return { roomCode: this.roomCode, players: [host] };
+    }
+
     this.players = [
-      { id: "local", name: hostName, score: 0 },
-      { id: "bot", name: "Rival (Demo)", score: 0 }
+      host,
+      { id: "bot", name: "Rival (Demo)", score: 0, isHost: false }
     ];
     return { roomCode: this.roomCode, players: this.players };
   },
 
-  joinRoom(code, playerName) {
+  async joinRoom(code, playerName) {
     this.roomCode = code.toUpperCase();
+    const id = this.getPlayerId();
+    const member = { id, name: playerName, score: 0, isHost: false };
+
+    if (FIREBASE_CONFIG.enabled && FIREBASE_CONFIG.databaseURL) {
+      await fetch(this.roomUrl(this.roomCode, `/players/${id}`), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(member)
+      });
+      this.startPolling((room) => {
+        this.players = Object.values(room?.players || {});
+        this.emit("roomUpdate", { roomCode: this.roomCode, players: this.players, room });
+      });
+      return { roomCode: this.roomCode, players: [member] };
+    }
+
     this.players = [
-      { id: "host", name: "Anfitrión", score: 0 },
-      { id: "local", name: playerName, score: 0 }
+      { id: "host", name: "Anfitrión", score: 0, isHost: true },
+      member
     ];
     return { roomCode: this.roomCode, players: this.players };
   },
 
-  submitAnswer(playerId, pointsEarned) {
-    const player = this.players.find((p) => p.id === playerId);
+  async setGameStarted(questionIds, subject) {
+    if (!FIREBASE_CONFIG.enabled || !FIREBASE_CONFIG.databaseURL || !this.roomCode) return;
+    await fetch(this.roomUrl(this.roomCode), {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        status: "playing",
+        subject,
+        questionIds,
+        startedAt: Date.now()
+      })
+    });
+  },
+
+  async submitAnswer(pointsEarned) {
+    const id = this.modeLocalId();
+    const player = this.players.find((p) => p.id === id);
     if (player) player.score += pointsEarned;
+
+    if (FIREBASE_CONFIG.enabled && FIREBASE_CONFIG.databaseURL && this.roomCode && player) {
+      await fetch(this.roomUrl(this.roomCode, `/players/${this.getPlayerId()}/score`), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(player.score)
+      });
+      return;
+    }
+
+    this.simulateRivalAnswer();
+  },
+
+  modeLocalId() {
+    return FIREBASE_CONFIG.enabled ? this.getPlayerId() : "local";
   },
 
   simulateRivalAnswer() {
-    const rival = this.players.find((p) => p.id !== "local");
+    const rival = this.players.find((p) => p.id !== "local" && p.id !== this.getPlayerId());
     if (!rival) return;
     if (Math.random() < 0.65) {
-      const speedBonus = Math.floor(Math.random() * 120);
-      rival.score += 100 + speedBonus;
+      rival.score += 100 + Math.floor(Math.random() * 120);
+    }
+  },
+
+  on(event, callback) {
+    this.listeners.push({ event, callback });
+  },
+
+  emit(event, payload) {
+    this.listeners
+      .filter((l) => l.event === event)
+      .forEach((l) => l.callback(payload));
+  },
+
+  startPolling(onRoom) {
+    this.stopPolling();
+    const tick = async () => {
+      if (!this.roomCode || !FIREBASE_CONFIG.databaseURL) return;
+      try {
+        const res = await fetch(this.roomUrl(this.roomCode), { cache: "no-store" });
+        if (!res.ok) return;
+        const room = await res.json();
+        if (room) onRoom(room);
+      } catch (err) {
+        console.warn("Error sincronizando sala Firebase:", err);
+      }
+    };
+    tick();
+    this.pollTimer = setInterval(tick, 1200);
+  },
+
+  stopPolling() {
+    if (this.pollTimer) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
     }
   }
 };
@@ -101,7 +244,8 @@ const state = {
   answered: false,
   mode: "solo",
   playerName: "Jugador",
-  subject: "todas"
+  subject: "todas",
+  remoteGameLaunched: false
 };
 
 const $ = (id) => document.getElementById(id);
@@ -121,12 +265,13 @@ function showScreen(name) {
 }
 
 function setPlayButtonsEnabled(enabled) {
-  $("btn-solo").disabled = !enabled;
-  $("btn-start-versus").disabled = !enabled;
+  if ($("btn-solo")) $("btn-solo").disabled = !enabled;
+  if ($("btn-start-versus")) $("btn-start-versus").disabled = !enabled;
 }
 
 function setStatusNote(message, isWarn = false) {
   const el = $("data-status");
+  if (!el) return;
   el.textContent = message;
   el.classList.toggle("warn", isWarn);
 }
@@ -159,8 +304,8 @@ async function loadQuestions() {
     const isFile = location.protocol === "file:";
     setStatusNote(
       isFile
-        ? "Modo file:// sin servidor: usando preguntas de respaldo. En GitHub Pages o Live Server cargará questions.json."
-        : "No se pudo leer questions.json; usando preguntas de respaldo.",
+        ? "Modo local sin servidor: usando preguntas de respaldo automáticamente."
+        : "No se pudo leer questions.json; usando preguntas de respaldo automáticamente.",
       true
     );
   } finally {
@@ -168,7 +313,23 @@ async function loadQuestions() {
   }
 }
 
-async function startGame(mode) {
+function buildSessionQuestions(subject, forcedIds = null) {
+  if (Array.isArray(forcedIds) && forcedIds.length) {
+    const map = new Map(state.allQuestions.map((q, idx) => [q.id ?? idx, q]));
+    const picked = forcedIds.map((id) => map.get(id)).filter(Boolean);
+    if (picked.length) return picked;
+  }
+
+  const pool =
+    subject === "todas"
+      ? state.allQuestions
+      : state.allQuestions.filter((q) => q.subject === subject);
+
+  const sourcePool = pool.length ? pool : state.allQuestions;
+  return shuffle(sourcePool).slice(0, Math.min(QUESTIONS_PER_GAME, sourcePool.length));
+}
+
+async function startGame(mode, forcedIds = null) {
   if (!state.allQuestions.length && questionsReady) {
     await questionsReady;
   }
@@ -176,17 +337,7 @@ async function startGame(mode) {
   state.mode = mode;
   state.subject = $("subject-select").value;
   state.playerName = $("player-name").value.trim() || "Jugador";
-
-  const pool =
-    state.subject === "todas"
-      ? state.allQuestions
-      : state.allQuestions.filter((q) => q.subject === state.subject);
-
-  const sourcePool = pool.length ? pool : state.allQuestions;
-  state.sessionQuestions = shuffle(sourcePool).slice(
-    0,
-    Math.min(QUESTIONS_PER_GAME, sourcePool.length)
-  );
+  state.sessionQuestions = buildSessionQuestions(state.subject, forcedIds);
 
   if (!state.sessionQuestions.length) {
     setStatusNote("No hay preguntas disponibles para iniciar.", true);
@@ -200,9 +351,14 @@ async function startGame(mode) {
   state.bestStreak = 0;
 
   if (mode === "versus") {
-    const localPlayer = MultiplayerAdapter.players.find((p) => p.id === "local");
-    if (localPlayer) localPlayer.name = state.playerName;
-    MultiplayerAdapter.players.forEach((p) => (p.score = 0));
+    if (!FIREBASE_CONFIG.enabled) {
+      const localPlayer = MultiplayerAdapter.players.find((p) => p.id === "local");
+      if (localPlayer) localPlayer.name = state.playerName;
+      MultiplayerAdapter.players.forEach((p) => (p.score = 0));
+    } else if (!forcedIds) {
+      const ids = state.sessionQuestions.map((q, i) => q.id ?? i);
+      await MultiplayerAdapter.setGameStarted(ids, state.subject);
+    }
   }
 
   const badge = $("mode-badge");
@@ -276,7 +432,7 @@ function updateTimerUI() {
     pct > 50 ? "var(--primary)" : pct > 25 ? "var(--warning)" : "var(--wrong)";
 }
 
-function handleAnswer(selectedIndex) {
+async function handleAnswer(selectedIndex) {
   if (state.answered) return;
   state.answered = true;
   clearInterval(state.timerId);
@@ -311,8 +467,7 @@ function handleAnswer(selectedIndex) {
   }
 
   if (state.mode === "versus") {
-    MultiplayerAdapter.submitAnswer("local", earned);
-    MultiplayerAdapter.simulateRivalAnswer();
+    await MultiplayerAdapter.submitAnswer(earned);
     renderVersusBar();
   }
 
@@ -334,7 +489,7 @@ function endGame() {
   const rankingBox = $("final-ranking");
   if (state.mode === "versus") {
     const sorted = [...MultiplayerAdapter.players].sort((a, b) => b.score - a.score);
-    const winner = sorted[0];
+    const winner = sorted[0] || { name: state.playerName, score: state.score };
     $("results-summary").textContent = `Ganador de la sala ${MultiplayerAdapter.roomCode}: ${winner.name}`;
     rankingBox.classList.remove("hidden");
     rankingBox.innerHTML = sorted
@@ -355,26 +510,56 @@ function renderLobbyPlayers(roomCode, players) {
     .map((p) => `<span class="player-chip">${p.name}</span>`)
     .join("");
   $("lobby-status").classList.remove("hidden");
+  $("btn-start-versus").disabled = false;
 }
+
+MultiplayerAdapter.on("roomUpdate", ({ roomCode, players, room }) => {
+  if (!screens.lobby.classList.contains("hidden")) {
+    renderLobbyPlayers(roomCode, players);
+  }
+  if (state.mode === "versus" && !screens.game.classList.contains("hidden")) {
+    renderVersusBar();
+  }
+  if (
+    room?.status === "playing" &&
+    !state.remoteGameLaunched &&
+    !screens.game.classList.contains("hidden") === false &&
+    !screens.lobby.classList.contains("hidden")
+  ) {
+    state.remoteGameLaunched = true;
+    if (room.subject) $("subject-select").value = room.subject;
+    startGame("versus", room.questionIds || null);
+  }
+});
 
 // Eventos
 $("btn-solo").addEventListener("click", () => startGame("solo"));
 $("btn-multi-open").addEventListener("click", () => showScreen("lobby"));
-$("btn-back-home").addEventListener("click", () => showScreen("home"));
+$("btn-back-home").addEventListener("click", () => {
+  MultiplayerAdapter.stopPolling();
+  state.remoteGameLaunched = false;
+  showScreen("home");
+});
 $("btn-home").addEventListener("click", () => {
+  MultiplayerAdapter.stopPolling();
+  state.remoteGameLaunched = false;
   $("mode-badge").classList.add("hidden");
   showScreen("home");
 });
-$("btn-replay").addEventListener("click", () => startGame(state.mode));
+$("btn-replay").addEventListener("click", () => {
+  state.remoteGameLaunched = false;
+  startGame(state.mode);
+});
 
-$("btn-create-room").addEventListener("click", () => {
+$("btn-create-room").addEventListener("click", async () => {
   const name = $("player-name").value.trim() || "Jugador";
-  const room = MultiplayerAdapter.createRoom(name);
+  state.remoteGameLaunched = false;
+  const room = await MultiplayerAdapter.createRoom(name);
   $("room-code").value = room.roomCode;
   renderLobbyPlayers(room.roomCode, room.players);
 });
 
-$("btn-join-room").addEventListener("click", () => {
+$("btn-join-room").addEventListener("click", async () => {
   const code = $("room-code").value.trim();
   if (code.length < 4) {
     setStatusNote("Ingresa un código de sala de al menos 4 caracteres.", true);
@@ -382,7 +567,8 @@ $("btn-join-room").addEventListener("click", () => {
     return;
   }
   const name = $("player-name").value.trim() || "Jugador";
-  const room = MultiplayerAdapter.joinRoom(code, name);
+  state.remoteGameLaunched = false;
+  const room = await MultiplayerAdapter.joinRoom(code, name);
   renderLobbyPlayers(room.roomCode, room.players);
 });
 
