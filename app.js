@@ -1,74 +1,56 @@
 const QUESTION_TIME = 15; // segundos por pregunta
 
+const SUBJECT_FILES = {
+  matematicas: "./questions/matematicas.json",
+  historia: "./questions/historia.json",
+  ciencias: "./questions/ciencias.json",
+  tecnologia: "./questions/tecnologia.json",
+  anime: "./questions/anime.json",
+  videojuegos: "./questions/videojuegos.json",
+  peliculas: "./questions/peliculas.json"
+};
+
 const SUBJECT_LABELS = {
   todas: "Todas",
   matematicas: "Matemáticas",
   historia: "Historia",
   ciencias: "Ciencias",
-  tecnologia: "Tecnología"
+  tecnologia: "Tecnología",
+  anime: "Anime",
+  videojuegos: "Videojuegos",
+  peliculas: "Películas"
+};
+
+const DIFFICULTY_ORDER = {
+  facil: 1,
+  media: 2,
+  dificil: 3
 };
 
 const FALLBACK_QUESTIONS = [
   {
-    id: "m1",
+    id: "mat-001",
     subject: "matematicas",
+    difficulty: "facil",
+    question: "¿Cuánto es 2 + 2?",
+    options: ["3", "4", "5", "6"],
+    answerIndex: 1
+  },
+  {
+    id: "mat-036",
+    subject: "matematicas",
+    difficulty: "media",
     question: "¿Cuánto es 12 × 8 - 16?",
     options: ["72", "80", "84", "96"],
     answerIndex: 1
   },
   {
-    id: "m2",
+    id: "mat-071",
     subject: "matematicas",
-    question: "Si un triángulo tiene ángulos de 50° y 60°, ¿cuánto mide el tercero?",
-    options: ["60°", "70°", "80°", "90°"],
-    answerIndex: 1
-  },
-  {
-    id: "h1",
-    subject: "historia",
-    question: "¿En qué año llegó Cristóbal Colón a América?",
-    options: ["1482", "1492", "1502", "1519"],
-    answerIndex: 1
-  },
-  {
-    id: "h2",
-    subject: "historia",
-    question: "¿Qué civilización construyó Machu Picchu?",
-    options: ["Azteca", "Maya", "Inca", "Olmeca"],
-    answerIndex: 2
-  },
-  {
-    id: "c1",
-    subject: "ciencias",
-    question: "¿Cuál es el símbolo químico del sodio?",
-    options: ["So", "Sd", "Na", "S"],
-    answerIndex: 2
-  },
-  {
-    id: "c2",
-    subject: "ciencias",
-    question: "¿Qué planeta del sistema solar es conocido como el planeta rojo?",
-    options: ["Venus", "Marte", "Júpiter", "Mercurio"],
-    answerIndex: 1
-  },
-  {
-    id: "t1",
-    subject: "tecnologia",
-    question: "¿Qué significa la sigla HTML?",
-    options: [
-      "HyperText Markup Language",
-      "High Transfer Machine Language",
-      "HyperTool Modern Link",
-      "Home Textual Markup Logic"
-    ],
+    difficulty: "dificil",
+    question: "¿Cuál es la derivada de f(x) = x³ + 4x² - 2x + 7?",
+    options: ["3x² + 8x - 2", "x² + 8x - 2", "3x² + 4x - 2", "3x³ + 8x² - 2"],
     answerIndex: 0
-  },
-  {
-    id: "t2",
-    subject: "tecnologia",
-    question: "¿Cuál de estos protocolos se usa para cifrar páginas web?",
-    options: ["HTTP", "FTP", "HTTPS", "SMTP"],
-    answerIndex: 2
   }
 ];
 
@@ -295,30 +277,45 @@ function shuffle(arr) {
 
 async function loadQuestions() {
   setPlayButtonsEnabled(false);
-  setStatusNote("Cargando banco de preguntas...");
+  setStatusNote("Cargando archivos de asignaturas...");
 
-  try {
-    const res = await fetch("./questions.json", { cache: "no-store" });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    if (!Array.isArray(data) || data.length === 0) {
-      throw new Error("questions.json vacío o inválido");
+  const entries = Object.entries(SUBJECT_FILES);
+  const loaded = [];
+  const missing = [];
+
+  await Promise.all(
+    entries.map(async ([subject, url]) => {
+      try {
+        const res = await fetch(url, { cache: "no-store" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        if (!Array.isArray(data) || data.length === 0) throw new Error("Vacío");
+        data.forEach((q) => loaded.push({ ...q, subject: q.subject || subject }));
+      } catch (err) {
+        missing.push(SUBJECT_LABELS[subject] || subject);
+      }
+    })
+  );
+
+  if (loaded.length > 0) {
+    state.allQuestions = loaded;
+    if (missing.length > 0) {
+      setStatusNote(
+        `Cargadas ${loaded.length} preguntas. Pendientes por crear: ${missing.join(", ")}.`,
+        true
+      );
+    } else {
+      setStatusNote(`Banco completo: ${loaded.length} preguntas en 7 materias.`);
     }
-    state.allQuestions = data;
-    setStatusNote(`Banco cargado: ${data.length} preguntas (hasta fallar o acabar el tiempo).`);
-  } catch (err) {
-    console.warn("Usando preguntas de respaldo:", err);
+  } else {
     state.allQuestions = FALLBACK_QUESTIONS.slice();
-    const isFile = location.protocol === "file:";
     setStatusNote(
-      isFile
-        ? "Modo local sin servidor: usando preguntas de respaldo automáticamente."
-        : "No se pudo leer questions.json; usando preguntas de respaldo automáticamente.",
+      "No se encontraron archivos en ./questions/*.json; usando respaldo temporal.",
       true
     );
-  } finally {
-    setPlayButtonsEnabled(true);
   }
+
+  setPlayButtonsEnabled(true);
 }
 
 function getSubjectPool(subject) {
@@ -328,17 +325,29 @@ function getSubjectPool(subject) {
   return filtered.length ? filtered : basePool;
 }
 
+function buildProgressiveQueue(pool) {
+  const easy = shuffle(pool.filter((q) => q.difficulty === "facil"));
+  const medium = shuffle(pool.filter((q) => q.difficulty === "media"));
+  const hard = shuffle(pool.filter((q) => q.difficulty === "dificil"));
+  const other = shuffle(
+    pool.filter((q) => !DIFFICULTY_ORDER[q.difficulty])
+  );
+
+  // pop() toma desde el final, así que invertimos para sacar fácil -> media -> difícil
+  return [...other, ...hard, ...medium, ...easy].reverse();
+}
+
 function refillQuestionQueue(subject, forcedIds = null) {
   const pool = getSubjectPool(subject);
   if (Array.isArray(forcedIds) && forcedIds.length) {
     const map = new Map(pool.map((q, idx) => [q.id ?? idx, q]));
     const picked = forcedIds.map((id) => map.get(id)).filter(Boolean);
     if (picked.length) {
-      state.questionQueue = shuffle(picked);
+      state.questionQueue = buildProgressiveQueue(picked);
       return;
     }
   }
-  state.questionQueue = shuffle(pool);
+  state.questionQueue = buildProgressiveQueue(pool);
 }
 
 function nextQuestionFromQueue() {
@@ -420,10 +429,11 @@ function renderQuestion() {
 
   state.questionNumber += 1;
 
+  const diffText = q.difficulty ? ` · ${q.difficulty}` : "";
   $("hud-progress").textContent = `#${state.questionNumber}`;
   $("hud-score").textContent = state.score;
   $("hud-streak").textContent = state.streak;
-  $("question-subject").textContent = SUBJECT_LABELS[q.subject] || q.subject;
+  $("question-subject").textContent = `${SUBJECT_LABELS[q.subject] || q.subject}${diffText}`;
   $("question-text").textContent = q.question;
   $("feedback-box").classList.add("hidden");
 
