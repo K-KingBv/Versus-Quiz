@@ -48,7 +48,7 @@
     <section id="screen-lobby" class="card hidden">
       <h2>Sala Versus</h2>
       <p class="subtitle">
-        Crea una sala o únete con código. Cuando conectes Firebase en <code>app.js</code>, la partida se sincronizará en vivo.
+        Crea una sala o únete con código. Solo el anfitrión decide cuándo iniciar, repetir o cerrar la sala.
       </p>
 
       <div class="lobby-grid">
@@ -65,7 +65,8 @@
       <div id="lobby-status" class="status-box hidden">
         <div><strong>Sala:</strong> <span id="active-room-code">------</span></div>
         <div class="players-list" id="lobby-players"></div>
-        <button id="btn-start-versus" class="btn primary full" disabled>Iniciar partida (Demo local)</button>
+        <p id="lobby-wait-msg" class="status-note hidden">Esperando a que el anfitrión inicie la partida...</p>
+        <button id="btn-start-versus" class="btn primary full" disabled>Iniciar partida</button>
       </div>
 
       <button id="btn-back-home" class="btn ghost">← Volver</button>
@@ -130,6 +131,8 @@
       </div>
 
       <div id="final-ranking" class="ranking hidden"></div>
+
+      <p id="results-wait-msg" class="status-note hidden">Esperando a que el anfitrión decida si iniciar otra ronda o cerrar la sala...</p>
 
       <div class="actions">
         <button id="btn-replay" class="btn primary">Jugar de nuevo</button>
