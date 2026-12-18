@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Trivia Versus - Por Asignaturas</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <main class="app">
+    <header class="topbar">
+      <h1>Trivia<span>Versus</span></h1>
+      <span id="mode-badge" class="badge hidden">Solitario</span>
+    </header>
+
+    <!-- PANTALLA 1: INICIO -->
+    <section id="screen-home" class="card">
+      <p class="subtitle">Elige una asignatura y demuestra quién sabe más.</p>
+
+      <div class="field">
+        <label for="subject-select">Asignatura</label>
+        <select id="subject-select">
+          <option value="todas">Todas (Mixto)</option>
+          <option value="matematicas">Matemáticas</option>
+          <option value="historia">Historia</option>
+          <option value="ciencias">Ciencias</option>
+          <option value="tecnologia">Tecnología</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label for="player-name">Tu nombre</label>
+        <input id="player-name" type="text" maxlength="16" placeholder="Ej: Alex" value="Jugador" />
+      </div>
+
+      <div class="actions">
+        <button id="btn-solo" class="btn primary">Jugar Solitario</button>
+        <button id="btn-multi-open" class="btn secondary">Modo Versus (Amigos)</button>
+      </div>
+    </section>
+
+    <!-- PANTALLA 2: LOBBY MULTIJUGADOR (ESTRUCTURA LISTA) -->
+    <section id="screen-lobby" class="card hidden">
+      <h2>Sala Versus</h2>
+      <p class="subtitle">
+        Interfaz lista para sincronizar en tiempo real. Puedes probar la vista de sala o conectar tu backend en <code>app.js</code>.
+      </p>
+
+      <div class="lobby-grid">
+        <div class="field">
+          <label for="room-code">Código de sala</label>
+          <input id="room-code" type="text" maxlength="6" placeholder="EJ: A4K9P2" />
+        </div>
+        <div class="actions inline">
+          <button id="btn-create-room" class="btn primary">Crear sala</button>
+          <button id="btn-join-room" class="btn secondary">Unirse</button>
+        </div>
+      </div>
+
+      <div id="lobby-status" class="status-box hidden">
+        <div><strong>Sala:</strong> <span id="active-room-code">------</span></div>
+        <div class="players-list" id="lobby-players"></div>
+        <button id="btn-start-versus" class="btn primary full">Iniciar partida (Demo local)</button>
+      </div>
+
+      <button id="btn-back-home" class="btn ghost">← Volver</button>
+    </section>
+
+    <!-- PANTALLA 3: JUEGO -->
+    <section id="screen-game" class="card hidden">
+      <div class="hud">
+        <div class="hud-item">
+          <span class="label">Pregunta</span>
+          <strong id="hud-progress">1 / 5</strong>
+        </div>
+        <div class="hud-item">
+          <span class="label">Tiempo</span>
+          <strong id="hud-timer">15s</strong>
+        </div>
+        <div class="hud-item">
+          <span class="label">Puntos</span>
+          <strong id="hud-score">0</strong>
+        </div>
+        <div class="hud-item">
+          <span class="label">Racha</span>
+          <strong id="hud-streak">0</strong>
+        </div>
+      </div>
+
+      <div class="timer-bar">
+        <div id="timer-fill"></div>
+      </div>
+
+      <div id="versus-scoreboard" class="versus-bar hidden"></div>
+
+      <div class="question-meta">
+        <span id="question-subject" class="pill">Asignatura</span>
+      </div>
+
+      <h2 id="question-text">Cargando pregunta...</h2>
+
+      <div id="options-container" class="options"></div>
+
+      <div id="feedback-box" class="feedback hidden"></div>
+    </section>
+
+    <!-- PANTALLA 4: RESULTADOS -->
+    <section id="screen-results" class="card hidden">
+      <h2>Partida terminada</h2>
+      <p id="results-summary" class="subtitle"></p>
+
+      <div class="stats-grid">
+        <div class="stat">
+          <span>Puntaje final</span>
+          <strong id="final-score">0</strong>
+        </div>
+        <div class="stat">
+          <span>Aciertos</span>
+          <strong id="final-correct">0 / 0</strong>
+        </div>
+        <div class="stat">
+          <span>Mejor racha</span>
+          <strong id="final-streak">0</strong>
+        </div>
+      </div>
+
+      <div id="final-ranking" class="ranking hidden"></div>
+
+      <div class="actions">
+        <button id="btn-replay" class="btn primary">Jugar de nuevo</button>
+        <button id="btn-home" class="btn secondary">Cambiar modo / materia</button>
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
