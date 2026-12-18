@@ -305,7 +305,7 @@ async function loadQuestions() {
       throw new Error("questions.json vacío o inválido");
     }
     state.allQuestions = data;
-    setStatusNote(`Banco cargado: ${data.length} preguntas (modo infinito hasta fallar).`);
+    setStatusNote(`Banco cargado: ${data.length} preguntas (hasta fallar o acabar el tiempo).`);
   } catch (err) {
     console.warn("Usando preguntas de respaldo:", err);
     state.allQuestions = FALLBACK_QUESTIONS.slice();
@@ -414,7 +414,7 @@ function renderQuestion() {
   const q = nextQuestionFromQueue();
   state.currentQuestion = q;
   if (!q) {
-    endGame();
+    endGame("Sin preguntas disponibles.");
     return;
   }
 
@@ -472,34 +472,31 @@ async function handleAnswer(selectedIndex) {
   });
 
   const timedOut = selectedIndex === -1;
-  const isCorrect = timedOut || selectedIndex === q.answerIndex;
-
-  if (timedOut) {
-    buttons.forEach((btn) => btn.classList.add("correct"));
-  } else if (isCorrect) {
-    buttons[selectedIndex].classList.add("correct");
-  } else {
-    buttons[selectedIndex].classList.add("wrong");
-  }
+  const isCorrect = !timedOut && selectedIndex === q.answerIndex;
 
   const feedback = $("feedback-box");
   feedback.classList.remove("hidden");
 
   let earned = 0;
+  let endReason = "";
+
   if (isCorrect) {
-    const speedBonus = timedOut ? 0 : Math.round((state.timeLeft / QUESTION_TIME) * 100);
+    if (buttons[selectedIndex]) buttons[selectedIndex].classList.add("correct");
+    const speedBonus = Math.round((state.timeLeft / QUESTION_TIME) * 100);
     state.streak += 1;
     state.bestStreak = Math.max(state.bestStreak, state.streak);
     const streakBonus = (state.streak - 1) * 20;
     earned = 100 + speedBonus + streakBonus;
     state.score += earned;
     state.correctCount += 1;
-    feedback.textContent = timedOut
-      ? `Tiempo agotado: cuenta como correcta. +${earned} pts (base 100, racha +${streakBonus}).`
-      : `¡Correcto! +${earned} pts (base 100, rapidez +${speedBonus}, racha +${streakBonus}).`;
+    feedback.textContent = `¡Correcto! +${earned} pts (base 100, rapidez +${speedBonus}, racha +${streakBonus}).`;
   } else {
+    if (!timedOut && buttons[selectedIndex]) {
+      buttons[selectedIndex].classList.add("wrong");
+    }
     state.streak = 0;
-    feedback.textContent = "Incorrecto. Se acabó tu racha.";
+    endReason = timedOut ? "Se agotó el tiempo." : "Respuesta incorrecta.";
+    feedback.textContent = `${endReason} Fin de la partida.`;
   }
 
   if (state.mode === "versus") {
@@ -512,14 +509,14 @@ async function handleAnswer(selectedIndex) {
 
   setTimeout(() => {
     if (!isCorrect) {
-      endGame();
+      endGame(endReason);
       return;
     }
     renderQuestion();
   }, 1500);
 }
 
-function endGame() {
+function endGame(reason = "") {
   clearInterval(state.timerId);
   showScreen("results");
   $("final-score").textContent = state.score;
@@ -530,7 +527,8 @@ function endGame() {
   if (state.mode === "versus") {
     const sorted = [...MultiplayerAdapter.players].sort((a, b) => b.score - a.score);
     const winner = sorted[0] || { name: state.playerName, score: state.score };
-    $("results-summary").textContent = `Ganador de la sala ${MultiplayerAdapter.roomCode}: ${winner.name}`;
+    const motivo = reason ? ` · ${reason}` : "";
+    $("results-summary").textContent = `Ganador de la sala ${MultiplayerAdapter.roomCode}: ${winner.name}${motivo}`;
     rankingBox.classList.remove("hidden");
     rankingBox.innerHTML = sorted
       .map(
@@ -539,7 +537,8 @@ function endGame() {
       )
       .join("");
   } else {
-    $("results-summary").textContent = `Materia: ${SUBJECT_LABELS[state.subject]} · Racha finalizada`;
+    const motivo = reason ? ` · ${reason}` : "";
+    $("results-summary").textContent = `Materia: ${SUBJECT_LABELS[state.subject]}${motivo}`;
     rankingBox.classList.add("hidden");
   }
 }
