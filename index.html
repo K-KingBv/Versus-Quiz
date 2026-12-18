@@ -14,7 +14,19 @@
     </header>
 
     <!-- PANTALLA 1: INICIO -->
-   <audio src="OST/The Regal Waltz.mp3" controls loop></audio>
+   <audio src="OST/The Regal Waltz.mp3" loop></audio>
+
+    <script>
+  const audio = document.getElementById('audioFondo');
+  
+  // Intenta reproducir apenas carga
+  audio.play().catch(() => {
+    // Si el navegador lo bloquea, arranca al primer clic o toque en cualquier lado
+    document.addEventListener('click', () => {
+      audio.play();
+    }, { once: true });
+  });
+</script>
     <section id="screen-home" class="card">
       <p class="subtitle">Elige una asignatura y demuestra quién sabe más.</p>
 
