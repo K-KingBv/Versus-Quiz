@@ -9,6 +9,38 @@ const SUBJECT_LABELS = {
   tecnologia: "Tecnología"
 };
 
+const FALLBACK_QUESTIONS = [
+  {
+    subject: "matematicas",
+    question: "¿Cuánto es 12 × 8 - 16?",
+    options: ["72", "80", "84", "96"],
+    answerIndex: 1
+  },
+  {
+    subject: "historia",
+    question: "¿En qué año llegó Cristóbal Colón a América?",
+    options: ["1482", "1492", "1502", "1519"],
+    answerIndex: 1
+  },
+  {
+    subject: "ciencias",
+    question: "¿Cuál es el símbolo químico del sodio?",
+    options: ["So", "Sd", "Na", "S"],
+    answerIndex: 2
+  },
+  {
+    subject: "tecnologia",
+    question: "¿Qué significa la sigla HTML?",
+    options: [
+      "HyperText Markup Language",
+      "High Transfer Machine Language",
+      "HyperTool Modern Link",
+      "Home Textual Markup Logic"
+    ],
+    answerIndex: 0
+  }
+];
+
 /**
  * Adaptador de multijugador (estructura lista para conectar Firebase Realtime DB,
  * Supabase Realtime o WebSockets en la siguiente fase).
@@ -44,14 +76,12 @@ const MultiplayerAdapter = {
   submitAnswer(playerId, pointsEarned) {
     const player = this.players.find((p) => p.id === playerId);
     if (player) player.score += pointsEarned;
-    // Aquí luego se emitirá el estado a la sala remota.
   },
 
   simulateRivalAnswer() {
     const rival = this.players.find((p) => p.id !== "local");
     if (!rival) return;
-    const hit = Math.random() < 0.65;
-    if (hit) {
+    if (Math.random() < 0.65) {
       const speedBonus = Math.floor(Math.random() * 120);
       rival.score += 100 + speedBonus;
     }
@@ -69,7 +99,7 @@ const state = {
   timeLeft: QUESTION_TIME,
   timerId: null,
   answered: false,
-  mode: "solo", // "solo" | "versus"
+  mode: "solo",
   playerName: "Jugador",
   subject: "todas"
 };
@@ -83,9 +113,22 @@ const screens = {
   results: $("screen-results")
 };
 
+let questionsReady = null;
+
 function showScreen(name) {
   Object.values(screens).forEach((el) => el.classList.add("hidden"));
   screens[name].classList.remove("hidden");
+}
+
+function setPlayButtonsEnabled(enabled) {
+  $("btn-solo").disabled = !enabled;
+  $("btn-start-versus").disabled = !enabled;
+}
+
+function setStatusNote(message, isWarn = false) {
+  const el = $("data-status");
+  el.textContent = message;
+  el.classList.toggle("warn", isWarn);
 }
 
 function shuffle(arr) {
@@ -98,17 +141,38 @@ function shuffle(arr) {
 }
 
 async function loadQuestions() {
+  setPlayButtonsEnabled(false);
+  setStatusNote("Cargando banco de preguntas...");
+
   try {
-    const res = await fetch("./questions.json");
-    if (!res.ok) throw new Error("No se pudo cargar questions.json");
-    state.allQuestions = await res.json();
+    const res = await fetch("./questions.json", { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (!Array.isArray(data) || data.length === 0) {
+      throw new Error("questions.json vacío o inválido");
+    }
+    state.allQuestions = data;
+    setStatusNote(`Banco cargado: ${data.length} preguntas listas.`);
   } catch (err) {
-    console.error(err);
-    alert("Error cargando questions.json. Abre la web con GitHub Pages o un servidor local (Live Server).");
+    console.warn("Usando preguntas de respaldo:", err);
+    state.allQuestions = FALLBACK_QUESTIONS;
+    const isFile = location.protocol === "file:";
+    setStatusNote(
+      isFile
+        ? "Modo file:// sin servidor: usando preguntas de respaldo. En GitHub Pages o Live Server cargará questions.json."
+        : "No se pudo leer questions.json; usando preguntas de respaldo.",
+      true
+    );
+  } finally {
+    setPlayButtonsEnabled(true);
   }
 }
 
-function startGame(mode) {
+async function startGame(mode) {
+  if (!state.allQuestions.length && questionsReady) {
+    await questionsReady;
+  }
+
   state.mode = mode;
   state.subject = $("subject-select").value;
   state.playerName = $("player-name").value.trim() || "Jugador";
@@ -118,7 +182,17 @@ function startGame(mode) {
       ? state.allQuestions
       : state.allQuestions.filter((q) => q.subject === state.subject);
 
-  state.sessionQuestions = shuffle(pool).slice(0, Math.min(QUESTIONS_PER_GAME, pool.length));
+  const sourcePool = pool.length ? pool : state.allQuestions;
+  state.sessionQuestions = shuffle(sourcePool).slice(
+    0,
+    Math.min(QUESTIONS_PER_GAME, sourcePool.length)
+  );
+
+  if (!state.sessionQuestions.length) {
+    setStatusNote("No hay preguntas disponibles para iniciar.", true);
+    return;
+  }
+
   state.currentIndex = 0;
   state.score = 0;
   state.correctCount = 0;
@@ -187,7 +261,7 @@ function renderQuestion() {
     updateTimerUI();
     if (state.timeLeft <= 0) {
       clearInterval(state.timerId);
-      handleAnswer(-1); // tiempo agotado
+      handleAnswer(-1);
     }
   }, 100);
 }
@@ -303,7 +377,8 @@ $("btn-create-room").addEventListener("click", () => {
 $("btn-join-room").addEventListener("click", () => {
   const code = $("room-code").value.trim();
   if (code.length < 4) {
-    alert("Ingresa un código de sala válido.");
+    setStatusNote("Ingresa un código de sala de al menos 4 caracteres.", true);
+    showScreen("lobby");
     return;
   }
   const name = $("player-name").value.trim() || "Jugador";
@@ -313,4 +388,4 @@ $("btn-join-room").addEventListener("click", () => {
 
 $("btn-start-versus").addEventListener("click", () => startGame("versus"));
 
-loadQuestions();
+questionsReady = loadQuestions();
