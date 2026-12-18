@@ -56,7 +56,7 @@ const FALLBACK_QUESTIONS = [
 
 const FIREBASE_CONFIG = {
   enabled: true,
-  databaseURL: "https://triviaversus-default-rtdb.firebaseio.com/"
+  databaseURL: "https://triviaversus-default-rtdb.firebaseio.com"
 };
 
 const MultiplayerAdapter = {
@@ -67,6 +67,7 @@ const MultiplayerAdapter = {
   players: [],
   listeners: [],
   pollTimer: null,
+  syncInFlight: false,
 
   generateCode() {
     const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -85,11 +86,39 @@ const MultiplayerAdapter = {
     return `${base}/rooms/${roomCode}${path}.json`;
   },
 
-  async roomExists(code) {
-    if (!FIREBASE_CONFIG.enabled || !FIREBASE_CONFIG.databaseURL) return false;
+  normalizePlayers(rawPlayers) {
+    if (!rawPlayers || typeof rawPlayers !== "object") return [];
+    return Object.entries(rawPlayers)
+      .filter(([, p]) => p && typeof p === "object")
+      .map(([key, p]) => ({
+        id: p.id || key,
+        name: p.name || "Jugador",
+        score: Number(p.score) || 0,
+        finished: p.finished === true,
+        isHost: p.isHost === true,
+        joinedAt: Number(p.joinedAt) || 0,
+        updatedAt: Number(p.updatedAt) || 0
+      }));
+  },
+
+  async fetchRoomSnapshot(code = this.roomCode) {
+    if (!FIREBASE_CONFIG.enabled || !FIREBASE_CONFIG.databaseURL || !code) return null;
     const res = await fetch(this.roomUrl(code), { cache: "no-store" });
-    if (!res.ok) return false;
-    const data = await res.json();
+    if (!res.ok) return null;
+    return res.json();
+  },
+
+  async refreshRoomNow() {
+    if (!FIREBASE_CONFIG.enabled || !FIREBASE_CONFIG.databaseURL || !this.roomCode) {
+      return this.players;
+    }
+    const room = await this.fetchRoomSnapshot(this.roomCode);
+    this.handleRoomSnapshot(room);
+    return this.players;
+  },
+
+  async roomExists(code) {
+    const data = await this.fetchRoomSnapshot(code);
     return Boolean(data && data.status !== "closed");
   },
 
@@ -114,7 +143,8 @@ const MultiplayerAdapter = {
       score: 0,
       finished: false,
       isHost: true,
-      joinedAt: Date.now()
+      joinedAt: Date.now(),
+      updatedAt: Date.now()
     };
     let code = this.generateCode();
 
@@ -161,12 +191,12 @@ const MultiplayerAdapter = {
       score: 0,
       finished: false,
       isHost: false,
-      joinedAt: Date.now()
+      joinedAt: Date.now(),
+      updatedAt: Date.now()
     };
 
     if (FIREBASE_CONFIG.enabled && FIREBASE_CONFIG.databaseURL) {
-      const res = await fetch(this.roomUrl(cleanCode), { cache: "no-store" });
-      const room = res.ok ? await res.json() : null;
+      const room = await this.fetchRoomSnapshot(cleanCode);
       if (!room || room.status === "closed") {
         throw new Error("La sala no existe o fue cerrada por el anfitrión.");
       }
@@ -178,8 +208,9 @@ const MultiplayerAdapter = {
       });
       this.roomCode = cleanCode;
       this.isHost = false;
-      this.players = [...Object.values(room.players || {}), member];
+      this.players = [...this.normalizePlayers(room.players), member];
       this.bindRoomPolling();
+      await this.refreshRoomNow();
       return { roomCode: cleanCode, players: this.players };
     }
 
@@ -191,16 +222,27 @@ const MultiplayerAdapter = {
 
   async setPlayerMatchState(updates) {
     const id = this.modeLocalId();
+    const normalized = {
+      ...updates,
+      score: updates.score !== undefined ? Number(updates.score) || 0 : undefined,
+      finished: updates.finished !== undefined ? updates.finished === true : undefined,
+      updatedAt: Date.now()
+    };
+    Object.keys(normalized).forEach((k) => {
+      if (normalized[k] === undefined) delete normalized[k];
+    });
+
     const player = this.players.find((p) => p.id === id);
-    if (player) Object.assign(player, updates);
+    if (player) Object.assign(player, normalized);
 
     if (FIREBASE_CONFIG.enabled && FIREBASE_CONFIG.databaseURL && this.roomCode) {
       try {
         await fetch(this.roomUrl(this.roomCode, `/players/${this.getPlayerId()}`), {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ...updates, updatedAt: Date.now() })
+          body: JSON.stringify(normalized)
         });
+        await this.refreshRoomNow();
       } catch (err) {
         console.warn("No se pudo actualizar estado del jugador en Firebase:", err);
       }
@@ -211,12 +253,21 @@ const MultiplayerAdapter = {
     if (!this.isHost || !this.roomCode) return;
     if (!FIREBASE_CONFIG.enabled || !FIREBASE_CONFIG.databaseURL) return;
 
+    const latest = await this.fetchRoomSnapshot(this.roomCode);
+    const currentPlayers = this.normalizePlayers(latest?.players);
+    const sourcePlayers = currentPlayers.length ? currentPlayers : this.players;
+
     const roundId = Date.now();
     state.lastRoundId = roundId;
 
     const resetPlayers = {};
-    this.players.forEach((p) => {
-      resetPlayers[p.id] = { ...p, score: 0, finished: false };
+    sourcePlayers.forEach((p) => {
+      resetPlayers[p.id] = {
+        ...p,
+        score: 0,
+        finished: false,
+        updatedAt: roundId
+      };
     });
 
     await fetch(this.roomUrl(this.roomCode), {
@@ -227,23 +278,39 @@ const MultiplayerAdapter = {
         subject,
         questionIds,
         roundId,
-        updatedAt: Date.now(),
-        startedAt: Date.now(),
+        updatedAt: roundId,
+        startedAt: roundId,
         players: resetPlayers
       })
     });
+    await this.refreshRoomNow();
   },
 
   async startNextRound(questionIds, subject) {
-    if (!this.isHost || !this.roomCode) return;
-    if (!FIREBASE_CONFIG.enabled || !FIREBASE_CONFIG.databaseURL) return;
+    if (!this.isHost || !this.roomCode) return false;
+    if (!FIREBASE_CONFIG.enabled || !FIREBASE_CONFIG.databaseURL) return false;
+
+    const latest = await this.fetchRoomSnapshot(this.roomCode);
+    if (!latest || latest.status === "closed") return false;
+
+    const latestPlayers = this.normalizePlayers(latest.players);
+    if (!latestPlayers.length || !latestPlayers.every((p) => p.finished === true)) {
+      this.players = latestPlayers;
+      renderResultsRanking(state.lastEndReason);
+      return false;
+    }
 
     const roundId = Date.now();
     state.lastRoundId = roundId;
 
     const resetPlayers = {};
-    this.players.forEach((p) => {
-      resetPlayers[p.id] = { ...p, score: 0, finished: false };
+    latestPlayers.forEach((p) => {
+      resetPlayers[p.id] = {
+        ...p,
+        score: 0,
+        finished: false,
+        updatedAt: roundId
+      };
     });
 
     await fetch(this.roomUrl(this.roomCode), {
@@ -254,11 +321,13 @@ const MultiplayerAdapter = {
         subject,
         questionIds,
         roundId,
-        updatedAt: Date.now(),
-        startedAt: Date.now(),
+        updatedAt: roundId,
+        startedAt: roundId,
         players: resetPlayers
       })
     });
+    await this.refreshRoomNow();
+    return true;
   },
 
   async leaveOrCloseRoom() {
@@ -293,7 +362,11 @@ const MultiplayerAdapter = {
         await fetch(this.roomUrl(this.roomCode, `/players/${this.getPlayerId()}`), {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ score: player.score, finished: false, updatedAt: Date.now() })
+          body: JSON.stringify({
+            score: Number(player.score) || 0,
+            finished: false,
+            updatedAt: Date.now()
+          })
         });
       } catch (err) {
         console.warn("No se pudo enviar puntaje a Firebase:", err);
@@ -326,41 +399,45 @@ const MultiplayerAdapter = {
       .forEach((l) => l.callback(payload));
   },
 
+  handleRoomSnapshot(room) {
+    if (!room || room.status === "closed") {
+      this.stopPolling();
+      this.resetLocalSession();
+      this.emit("roomClosed", { reason: "El anfitrión cerró la sala." });
+      return;
+    }
+    const list = this.normalizePlayers(room.players);
+    if (this.isHost && !list.some((p) => p.id === this.getPlayerId())) {
+      this.stopPolling();
+      this.resetLocalSession();
+      this.emit("roomClosed", { reason: "La sesión de anfitrión finalizó." });
+      return;
+    }
+    this.players = list;
+    this.emit("roomUpdate", { roomCode: this.roomCode, players: this.players, room });
+  },
+
   bindRoomPolling() {
-    this.startPolling((room) => {
-      if (!room || room.status === "closed") {
-        this.stopPolling();
-        this.resetLocalSession();
-        this.emit("roomClosed", { reason: "El anfitrión cerró la sala." });
-        return;
-      }
-      const list = Object.values(room.players || {});
-      if (this.isHost && !list.some((p) => p.id === this.getPlayerId())) {
-        this.stopPolling();
-        this.resetLocalSession();
-        this.emit("roomClosed", { reason: "La sesión de anfitrión finalizó." });
-        return;
-      }
-      this.players = list;
-      this.emit("roomUpdate", { roomCode: this.roomCode, players: this.players, room });
-    });
+    this.startPolling((room) => this.handleRoomSnapshot(room));
   },
 
   startPolling(onRoom) {
     this.stopPolling();
     const tick = async () => {
-      if (!this.roomCode || !FIREBASE_CONFIG.databaseURL) return;
+      if (!this.roomCode || !FIREBASE_CONFIG.databaseURL || this.syncInFlight) return;
+      this.syncInFlight = true;
       try {
-        const res = await fetch(this.roomUrl(this.roomCode), { cache: "no-store" });
-        if (!res.ok) return;
-        const room = await res.json();
+        const room = await this.fetchRoomSnapshot(this.roomCode);
+        if (!room && !this.roomCode) return;
         onRoom(room);
       } catch (err) {
         console.warn("Error sincronizando sala Firebase:", err);
+      } finally {
+        this.syncInFlight = false;
       }
     };
     tick();
-    this.pollTimer = setInterval(tick, 1200);
+    this.pollTimer = setInterval(tick, 1000);
   },
 
   stopPolling() {
@@ -368,6 +445,7 @@ const MultiplayerAdapter = {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
     }
+    this.syncInFlight = false;
   }
 };
 
@@ -404,11 +482,11 @@ let questionsReady = null;
 
 function areAllVersusPlayersFinished() {
   const players = MultiplayerAdapter.players || [];
-  return players.length > 0 && players.every((p) => Boolean(p.finished));
+  return players.length > 0 && players.every((p) => p.finished === true);
 }
 
 function getPendingVersusPlayers() {
-  return (MultiplayerAdapter.players || []).filter((p) => !p.finished);
+  return (MultiplayerAdapter.players || []).filter((p) => p.finished !== true);
 }
 
 function showScreen(name) {
@@ -461,10 +539,13 @@ function syncHostControls() {
       if (btnHome) btnHome.textContent = "Cambiar modo / materia";
     } else if (isHost) {
       const allFinished = areAllVersusPlayersFinished();
-      const pendingNames = getPendingVersusPlayers().map((p) => p.name).join(", ");
+      const pendingPlayers = getPendingVersusPlayers();
+      const pendingNames = pendingPlayers.map((p) => p.name).join(", ");
       btnReplay.classList.remove("hidden");
       btnReplay.disabled = !allFinished;
-      btnReplay.textContent = allFinished ? "Iniciar nueva ronda" : "Esperando a que terminen...";
+      btnReplay.textContent = allFinished
+        ? "Iniciar nueva ronda"
+        : `Esperando (${pendingPlayers.length} jugando)...`;
       resultsWait.classList.toggle("hidden", allFinished);
       resultsWait.textContent = allFinished
         ? ""
@@ -630,7 +711,7 @@ function renderVersusBar() {
   bar.classList.remove("hidden");
   bar.innerHTML = MultiplayerAdapter.players
     .map((p) => {
-      const stateTag = p.finished ? " · listo" : "";
+      const stateTag = p.finished === true ? " · listo" : " · jugando";
       return `<span><strong>${p.name}${p.isHost ? " 👑" : ""}:</strong> ${p.score} pts${stateTag}</span>`;
     })
     .join("");
@@ -764,13 +845,11 @@ function renderResultsRanking(reason = "") {
   const pendingPlayers = getPendingVersusPlayers();
   const allFinished = areAllVersusPlayersFinished();
 
-  // Ordenar por puntaje (mayor a menor). Si hay empate, priorizar a quien ya terminó.
   const sorted = [...players].sort((a, b) => {
     if ((b.score || 0) !== (a.score || 0)) return (b.score || 0) - (a.score || 0);
-    return Number(Boolean(b.finished)) - Number(Boolean(a.finished));
+    return Number(b.finished === true) - Number(a.finished === true);
   });
 
-  // Mantener sincronizado el puntaje propio mostrado en la tarjeta de estadísticas
   const myId = MultiplayerAdapter.modeLocalId();
   const me = sorted.find((p) => p.id === myId);
   if (me && $("final-score")) {
@@ -791,7 +870,7 @@ function renderResultsRanking(reason = "") {
     const names = pendingPlayers.map((p) => p.name).join(", ");
     $("results-summary").textContent = `Sala ${MultiplayerAdapter.roomCode} · Posiciones en vivo${motivo}`;
     if (liveStatus) {
-      liveStatus.textContent = `Esperando a que terminen: ${names || "otros jugadores"}...`;
+      liveStatus.textContent = `Aún en partida: ${names || "otros jugadores"}...`;
       liveStatus.classList.remove("hidden");
       liveStatus.classList.add("warn");
     }
@@ -800,7 +879,7 @@ function renderResultsRanking(reason = "") {
   rankingBox.classList.remove("hidden");
   rankingBox.innerHTML = sorted
     .map((p, i) => {
-      const badge = p.finished ? "Listo" : "Jugando...";
+      const badge = p.finished === true ? "Listo" : "Jugando...";
       const isMe = p.id === myId ? " (Tú)" : "";
       const safeScore = Number(p.score) || 0;
       return `<div class="ranking-row"><span><strong>#${i + 1}</strong> ${p.name}${isMe}${p.isHost ? " 👑" : ""} <small>(${badge})</small></span><strong>${safeScore} pts</strong></div>`;
@@ -910,11 +989,17 @@ if ($("btn-home")) {
 if ($("btn-replay")) {
   $("btn-replay").addEventListener("click", async () => {
     if (state.mode === "versus") {
-      if (!MultiplayerAdapter.isHost || !areAllVersusPlayersFinished()) return;
+      if (!MultiplayerAdapter.isHost) return;
+      await MultiplayerAdapter.refreshRoomNow();
+      if (!areAllVersusPlayersFinished()) {
+        renderResultsRanking(state.lastEndReason);
+        return;
+      }
       state.remoteGameLaunched = false;
       const pool = getSubjectPool(state.subject);
       const ids = pool.map((q, i) => q.id ?? i);
-      await MultiplayerAdapter.startNextRound(ids, state.subject);
+      const started = await MultiplayerAdapter.startNextRound(ids, state.subject);
+      if (!started) return;
       startGame("versus", ids);
       return;
     }
