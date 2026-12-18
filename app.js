@@ -55,13 +55,15 @@ const FALLBACK_QUESTIONS = [
 ];
 
 const FIREBASE_CONFIG = {
-  enabled: true,
-  databaseURL: "https://triviaversus-default-rtdb.firebaseio.com"
+  enabled: false,
+  databaseURL: ""
 };
 
 const MultiplayerAdapter = {
   roomCode: null,
+  lastRoomCode: null,
   playerId: null,
+  isHost: false,
   players: [],
   listeners: [],
   pollTimer: null,
@@ -83,63 +85,102 @@ const MultiplayerAdapter = {
     return `${base}/rooms/${roomCode}${path}.json`;
   },
 
+  async roomExists(code) {
+    if (!FIREBASE_CONFIG.enabled || !FIREBASE_CONFIG.databaseURL) return false;
+    const res = await fetch(this.roomUrl(code), { cache: "no-store" });
+    if (!res.ok) return false;
+    const data = await res.json();
+    return Boolean(data && data.status !== "closed");
+  },
+
+  resetLocalSession() {
+    this.lastRoomCode = this.roomCode;
+    this.roomCode = null;
+    this.isHost = false;
+    this.players = [];
+    state.remoteGameLaunched = false;
+    state.lastRoundId = null;
+  },
+
   async createRoom(hostName) {
-    this.roomCode = this.generateCode();
+    this.stopPolling();
+    this.resetLocalSession();
+
     const id = this.getPlayerId();
-    const host = { id, name: hostName, score: 0, isHost: true };
+    const host = { id, name: hostName, score: 0, isHost: true, joinedAt: Date.now() };
+    let code = this.generateCode();
 
     if (FIREBASE_CONFIG.enabled && FIREBASE_CONFIG.databaseURL) {
+      for (let i = 0; i < 6; i++) {
+        if (!(await this.roomExists(code))) break;
+        code = this.generateCode();
+      }
       const payload = {
         createdAt: Date.now(),
+        updatedAt: Date.now(),
+        hostId: id,
+        roundId: 1,
         status: "lobby",
         players: { [id]: host }
       };
-      await fetch(this.roomUrl(this.roomCode), {
+      await fetch(this.roomUrl(code), {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload)
       });
-      this.startPolling((room) => {
-        this.players = Object.values(room?.players || {});
-        this.emit("roomUpdate", { roomCode: this.roomCode, players: this.players, room });
-      });
-      return { roomCode: this.roomCode, players: [host] };
+      this.roomCode = code;
+      this.isHost = true;
+      this.players = [host];
+      this.bindRoomPolling();
+      return { roomCode: code, players: this.players };
     }
 
-    this.players = [
-      host,
-      { id: "bot", name: "Rival (Demo)", score: 0, isHost: false }
-    ];
-    return { roomCode: this.roomCode, players: this.players };
+    this.roomCode = code;
+    this.isHost = true;
+    this.players = [host, { id: "bot", name: "Rival (Demo)", score: 0, isHost: false }];
+    return { roomCode: code, players: this.players };
   },
 
   async joinRoom(code, playerName) {
-    this.roomCode = code.toUpperCase();
+    this.stopPolling();
+    this.resetLocalSession();
+
+    const cleanCode = code.trim().toUpperCase();
     const id = this.getPlayerId();
-    const member = { id, name: playerName, score: 0, isHost: false };
+    const member = { id, name: playerName, score: 0, isHost: false, joinedAt: Date.now() };
 
     if (FIREBASE_CONFIG.enabled && FIREBASE_CONFIG.databaseURL) {
-      await fetch(this.roomUrl(this.roomCode, `/players/${id}`), {
+      const res = await fetch(this.roomUrl(cleanCode), { cache: "no-store" });
+      const room = res.ok ? await res.json() : null;
+      if (!room || room.status === "closed") {
+        throw new Error("La sala no existe o fue cerrada por el anfitrión.");
+      }
+
+      await fetch(this.roomUrl(cleanCode, `/players/${id}`), {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(member)
       });
-      this.startPolling((room) => {
-        this.players = Object.values(room?.players || {});
-        this.emit("roomUpdate", { roomCode: this.roomCode, players: this.players, room });
-      });
-      return { roomCode: this.roomCode, players: [member] };
+      this.roomCode = cleanCode;
+      this.isHost = false;
+      this.players = [...Object.values(room.players || {}), member];
+      this.bindRoomPolling();
+      return { roomCode: cleanCode, players: this.players };
     }
 
-    this.players = [
-      { id: "host", name: "Anfitrión", score: 0, isHost: true },
-      member
-    ];
-    return { roomCode: this.roomCode, players: this.players };
+    this.roomCode = cleanCode;
+    this.isHost = false;
+    this.players = [{ id: "host", name: "Anfitrión", score: 0, isHost: true }, member];
+    return { roomCode: cleanCode, players: this.players };
   },
 
   async setGameStarted(questionIds, subject) {
-    if (!FIREBASE_CONFIG.enabled || !FIREBASE_CONFIG.databaseURL || !this.roomCode) return;
+    if (!this.isHost || !this.roomCode) return;
+    if (!FIREBASE_CONFIG.enabled || !FIREBASE_CONFIG.databaseURL) return;
+
+    const roundId = Date.now();
+    state.lastRoundId = roundId;
+
     await fetch(this.roomUrl(this.roomCode), {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -147,9 +188,60 @@ const MultiplayerAdapter = {
         status: "playing",
         subject,
         questionIds,
+        roundId,
+        updatedAt: Date.now(),
         startedAt: Date.now()
       })
     });
+  },
+
+  async startNextRound(questionIds, subject) {
+    if (!this.isHost || !this.roomCode) return;
+    if (!FIREBASE_CONFIG.enabled || !FIREBASE_CONFIG.databaseURL) return;
+
+    const roundId = Date.now();
+    state.lastRoundId = roundId;
+
+    const resetPlayers = {};
+    this.players.forEach((p) => {
+      resetPlayers[p.id] = { ...p, score: 0 };
+    });
+
+    await fetch(this.roomUrl(this.roomCode), {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        status: "playing",
+        subject,
+        questionIds,
+        roundId,
+        updatedAt: Date.now(),
+        startedAt: Date.now(),
+        players: resetPlayers
+      })
+    });
+  },
+
+  async leaveOrCloseRoom() {
+    const code = this.roomCode;
+    const id = this.getPlayerId();
+
+    if (FIREBASE_CONFIG.enabled && FIREBASE_CONFIG.databaseURL && code) {
+      try {
+        if (this.isHost) {
+          await fetch(this.roomUrl(code), { method: "DELETE" });
+        } else {
+          await fetch(this.roomUrl(code, `/players/${id}`), { method: "DELETE" });
+        }
+      } catch (err) {
+        console.warn("Error al cerrar/salir de la sala:", err);
+      }
+    }
+
+    this.stopPolling();
+    this.resetLocalSession();
+    if ($("room-code")) $("room-code").value = "";
+    if ($("lobby-status")) $("lobby-status").classList.add("hidden");
   },
 
   async submitAnswer(pointsEarned) {
@@ -195,6 +287,26 @@ const MultiplayerAdapter = {
       .forEach((l) => l.callback(payload));
   },
 
+  bindRoomPolling() {
+    this.startPolling((room) => {
+      if (!room || room.status === "closed") {
+        this.stopPolling();
+        this.resetLocalSession();
+        this.emit("roomClosed", { reason: "El anfitrión cerró la sala." });
+        return;
+      }
+      const list = Object.values(room.players || {});
+      if (this.isHost && !list.some((p) => p.id === this.getPlayerId())) {
+        this.stopPolling();
+        this.resetLocalSession();
+        this.emit("roomClosed", { reason: "La sesión de anfitrión finalizó." });
+        return;
+      }
+      this.players = list;
+      this.emit("roomUpdate", { roomCode: this.roomCode, players: this.players, room });
+    });
+  },
+
   startPolling(onRoom) {
     this.stopPolling();
     const tick = async () => {
@@ -203,7 +315,7 @@ const MultiplayerAdapter = {
         const res = await fetch(this.roomUrl(this.roomCode), { cache: "no-store" });
         if (!res.ok) return;
         const room = await res.json();
-        if (room) onRoom(room);
+        onRoom(room);
       } catch (err) {
         console.warn("Error sincronizando sala Firebase:", err);
       }
@@ -235,7 +347,8 @@ const state = {
   mode: "solo",
   playerName: "Jugador",
   subject: "todas",
-  remoteGameLaunched: false
+  remoteGameLaunched: false,
+  lastRoundId: null
 };
 
 const $ = (id) => document.getElementById(id);
@@ -252,11 +365,12 @@ let questionsReady = null;
 function showScreen(name) {
   Object.values(screens).forEach((el) => el && el.classList.add("hidden"));
   if (screens[name]) screens[name].classList.remove("hidden");
+  syncHostControls();
 }
 
 function setPlayButtonsEnabled(enabled) {
   if ($("btn-solo")) $("btn-solo").disabled = !enabled;
-  if ($("btn-start-versus")) $("btn-start-versus").disabled = !enabled;
+  if ($("btn-start-versus")) $("btn-start-versus").disabled = !enabled || !MultiplayerAdapter.isHost;
 }
 
 function setStatusNote(message, isWarn = false) {
@@ -264,6 +378,48 @@ function setStatusNote(message, isWarn = false) {
   if (!el) return;
   el.textContent = message;
   el.classList.toggle("warn", isWarn);
+}
+
+function syncHostControls() {
+  const isVersus = state.mode === "versus" || (screens.lobby && !screens.lobby.classList.contains("hidden"));
+  const isHost = MultiplayerAdapter.isHost;
+
+  const btnStart = $("btn-start-versus");
+  const lobbyWait = $("lobby-wait-msg");
+  const btnBack = $("btn-back-home");
+  if (btnStart && lobbyWait) {
+    if (isHost) {
+      btnStart.classList.remove("hidden");
+      btnStart.disabled = !MultiplayerAdapter.roomCode;
+      lobbyWait.classList.add("hidden");
+      if (btnBack) btnBack.textContent = "← Cerrar sala y volver";
+    } else {
+      btnStart.classList.add("hidden");
+      lobbyWait.classList.remove("hidden");
+      if (btnBack) btnBack.textContent = "← Salir de la sala";
+    }
+  }
+
+  const btnReplay = $("btn-replay");
+  const resultsWait = $("results-wait-msg");
+  const btnHome = $("btn-home");
+  if (btnReplay && resultsWait) {
+    if (!isVersus) {
+      btnReplay.classList.remove("hidden");
+      btnReplay.textContent = "Jugar de nuevo";
+      resultsWait.classList.add("hidden");
+      if (btnHome) btnHome.textContent = "Cambiar modo / materia";
+    } else if (isHost) {
+      btnReplay.classList.remove("hidden");
+      btnReplay.textContent = "Iniciar nueva ronda";
+      resultsWait.classList.add("hidden");
+      if (btnHome) btnHome.textContent = "Cerrar sala";
+    } else {
+      btnReplay.classList.add("hidden");
+      resultsWait.classList.remove("hidden");
+      if (btnHome) btnHome.textContent = "Salir de la sala";
+    }
+  }
 }
 
 function shuffle(arr) {
@@ -315,7 +471,8 @@ async function loadQuestions() {
     );
   }
 
-  setPlayButtonsEnabled(true);
+  if ($("btn-solo")) $("btn-solo").disabled = false;
+  syncHostControls();
 }
 
 function getSubjectPool(subject) {
@@ -329,11 +486,8 @@ function buildProgressiveQueue(pool) {
   const easy = shuffle(pool.filter((q) => q.difficulty === "facil"));
   const medium = shuffle(pool.filter((q) => q.difficulty === "media"));
   const hard = shuffle(pool.filter((q) => q.difficulty === "dificil"));
-  const other = shuffle(
-    pool.filter((q) => !DIFFICULTY_ORDER[q.difficulty])
-  );
+  const other = shuffle(pool.filter((q) => !DIFFICULTY_ORDER[q.difficulty]));
 
-  // pop() toma desde el final, así que invertimos para sacar fácil -> media -> difícil
   return [...other, ...hard, ...medium, ...easy].reverse();
 }
 
@@ -380,7 +534,7 @@ async function startGame(mode, forcedIds = null) {
         const localPlayer = MultiplayerAdapter.players.find((p) => p.id === "local");
         if (localPlayer) localPlayer.name = state.playerName;
         MultiplayerAdapter.players.forEach((p) => (p.score = 0));
-      } else if (!forcedIds) {
+      } else if (MultiplayerAdapter.isHost && !forcedIds) {
         const pool = getSubjectPool(state.subject);
         const ids = pool.map((q, i) => q.id ?? i);
         await MultiplayerAdapter.setGameStarted(ids, state.subject);
@@ -411,7 +565,7 @@ function renderVersusBar() {
   }
   bar.classList.remove("hidden");
   bar.innerHTML = MultiplayerAdapter.players
-    .map((p) => `<span><strong>${p.name}:</strong> ${p.score} pts</span>`)
+    .map((p) => `<span><strong>${p.name}${p.isHost ? " 👑" : ""}:</strong> ${p.score} pts</span>`)
     .join("");
 }
 
@@ -543,7 +697,7 @@ function endGame(reason = "") {
     rankingBox.innerHTML = sorted
       .map(
         (p, i) =>
-          `<div class="ranking-row"><span>#${i + 1} ${p.name}</span><strong>${p.score} pts</strong></div>`
+          `<div class="ranking-row"><span>#${i + 1} ${p.name}${p.isHost ? " 👑" : ""}</span><strong>${p.score} pts</strong></div>`
       )
       .join("");
   } else {
@@ -556,11 +710,21 @@ function endGame(reason = "") {
 function renderLobbyPlayers(roomCode, players) {
   $("active-room-code").textContent = roomCode;
   $("lobby-players").innerHTML = players
-    .map((p) => `<span class="player-chip">${p.name}</span>`)
+    .map((p) => `<span class="player-chip">${p.name}${p.isHost ? " 👑" : ""}</span>`)
     .join("");
   $("lobby-status").classList.remove("hidden");
-  $("btn-start-versus").disabled = false;
+  syncHostControls();
 }
+
+MultiplayerAdapter.on("roomClosed", ({ reason }) => {
+  clearInterval(state.timerId);
+  state.mode = "solo";
+  if ($("mode-badge")) $("mode-badge").classList.add("hidden");
+  if ($("room-code")) $("room-code").value = "";
+  if ($("lobby-status")) $("lobby-status").classList.add("hidden");
+  setStatusNote(reason || "La sala se cerró.", true);
+  showScreen("home");
+});
 
 MultiplayerAdapter.on("roomUpdate", ({ roomCode, players, room }) => {
   if (screens.lobby && !screens.lobby.classList.contains("hidden")) {
@@ -569,12 +733,19 @@ MultiplayerAdapter.on("roomUpdate", ({ roomCode, players, room }) => {
   if (state.mode === "versus" && screens.game && !screens.game.classList.contains("hidden")) {
     renderVersusBar();
   }
+
+  const isWaitingScreen =
+    (screens.lobby && !screens.lobby.classList.contains("hidden")) ||
+    (screens.results && !screens.results.classList.contains("hidden"));
+
   if (
+    !MultiplayerAdapter.isHost &&
     room?.status === "playing" &&
-    !state.remoteGameLaunched &&
-    screens.lobby &&
-    !screens.lobby.classList.contains("hidden")
+    room?.roundId &&
+    room.roundId !== state.lastRoundId &&
+    isWaitingScreen
   ) {
+    state.lastRoundId = room.roundId;
     state.remoteGameLaunched = true;
     if (room.subject && $("subject-select")) $("subject-select").value = room.subject;
     startGame("versus", room.questionIds || null);
@@ -582,26 +753,46 @@ MultiplayerAdapter.on("roomUpdate", ({ roomCode, players, room }) => {
 });
 
 if ($("btn-solo")) $("btn-solo").addEventListener("click", () => startGame("solo"));
-if ($("btn-multi-open")) $("btn-multi-open").addEventListener("click", () => showScreen("lobby"));
+if ($("btn-multi-open")) {
+  $("btn-multi-open").addEventListener("click", () => {
+    MultiplayerAdapter.resetLocalSession();
+    if ($("room-code")) $("room-code").value = "";
+    if ($("lobby-status")) $("lobby-status").classList.add("hidden");
+    showScreen("lobby");
+  });
+}
+
 if ($("btn-back-home")) {
-  $("btn-back-home").addEventListener("click", () => {
-    MultiplayerAdapter.stopPolling();
-    state.remoteGameLaunched = false;
+  $("btn-back-home").addEventListener("click", async () => {
+    await MultiplayerAdapter.leaveOrCloseRoom();
+    state.mode = "solo";
     showScreen("home");
   });
 }
+
 if ($("btn-home")) {
-  $("btn-home").addEventListener("click", () => {
+  $("btn-home").addEventListener("click", async () => {
     clearInterval(state.timerId);
-    MultiplayerAdapter.stopPolling();
-    state.remoteGameLaunched = false;
+    if (state.mode === "versus") {
+      await MultiplayerAdapter.leaveOrCloseRoom();
+    }
+    state.mode = "solo";
     if ($("mode-badge")) $("mode-badge").classList.add("hidden");
     showScreen("home");
   });
 }
+
 if ($("btn-replay")) {
-  $("btn-replay").addEventListener("click", () => {
-    state.remoteGameLaunched = false;
+  $("btn-replay").addEventListener("click", async () => {
+    if (state.mode === "versus") {
+      if (!MultiplayerAdapter.isHost) return;
+      state.remoteGameLaunched = false;
+      const pool = getSubjectPool(state.subject);
+      const ids = pool.map((q, i) => q.id ?? i);
+      await MultiplayerAdapter.startNextRound(ids, state.subject);
+      startGame("versus", ids);
+      return;
+    }
     startGame(state.mode);
   });
 }
@@ -609,7 +800,6 @@ if ($("btn-replay")) {
 if ($("btn-create-room")) {
   $("btn-create-room").addEventListener("click", async () => {
     const name = $("player-name") ? ($("player-name").value.trim() || "Jugador") : "Jugador";
-    state.remoteGameLaunched = false;
     const room = await MultiplayerAdapter.createRoom(name);
     if ($("room-code")) $("room-code").value = room.roomCode;
     renderLobbyPlayers(room.roomCode, room.players);
@@ -621,16 +811,40 @@ if ($("btn-join-room")) {
     const code = $("room-code") ? $("room-code").value.trim() : "";
     if (code.length < 4) {
       setStatusNote("Ingresa un código de sala de al menos 4 caracteres.", true);
-      showScreen("lobby");
+      showScreen("home");
       return;
     }
     const name = $("player-name") ? ($("player-name").value.trim() || "Jugador") : "Jugador";
-    state.remoteGameLaunched = false;
-    const room = await MultiplayerAdapter.joinRoom(code, name);
-    renderLobbyPlayers(room.roomCode, room.players);
+    try {
+      const room = await MultiplayerAdapter.joinRoom(code, name);
+      renderLobbyPlayers(room.roomCode, room.players);
+    } catch (err) {
+      setStatusNote(err.message || "No se pudo unir a la sala.", true);
+      showScreen("home");
+    }
   });
 }
 
-if ($("btn-start-versus")) $("btn-start-versus").addEventListener("click", () => startGame("versus"));
+if ($("btn-start-versus")) {
+  $("btn-start-versus").addEventListener("click", () => {
+    if (!MultiplayerAdapter.isHost) return;
+    startGame("versus");
+  });
+}
+
+function cleanupOnUnload() {
+  const code = MultiplayerAdapter.roomCode;
+  const id = MultiplayerAdapter.getPlayerId();
+  if (!FIREBASE_CONFIG.enabled || !FIREBASE_CONFIG.databaseURL || !code) return;
+
+  const url = MultiplayerAdapter.isHost
+    ? MultiplayerAdapter.roomUrl(code)
+    : MultiplayerAdapter.roomUrl(code, `/players/${id}`);
+
+  fetch(url, { method: "DELETE", keepalive: true }).catch(() => {});
+}
+
+window.addEventListener("pagehide", cleanupOnUnload);
+window.addEventListener("beforeunload", cleanupOnUnload);
 
 questionsReady = loadQuestions();
