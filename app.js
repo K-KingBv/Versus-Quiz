@@ -10,6 +10,7 @@ const AudioManager = {
   currentKey: null,
   muted: false,
   volume: 0.35,
+  fadeDuration: 700, // ms para fade-out y fade-in
   initialized: false,
 
   init() {
