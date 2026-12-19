@@ -222,7 +222,7 @@ const STORAGE_KEYS = {
   ownerId: "trivia_owner_id",
   playerName: "trivia_player_name",
   claimedSlug: "trivia_claimed_name_slug",
-  personalRecords: "trivia_personal_records"
+  personalRecords: "trivia_personal_records_v2"
 };
 
 function normalizeNameSlug(name) {
@@ -260,15 +260,16 @@ function getSavedPlayerName() {
 function getPersonalRecords() {
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.personalRecords);
-    return raw ? JSON.parse(raw) : {};
+    return raw ? JSON.parse(raw) : { timed: {}, untimed: {} };
   } catch (_) {
-    return {};
+    return { timed: {}, untimed: {} };
   }
 }
 
-function savePersonalRecord(subject, runStats) {
+function savePersonalRecord(bucket, subject, runStats) {
   const records = getPersonalRecords();
-  const prev = records[subject] || {
+  if (!records[bucket]) records[bucket] = {};
+  const prev = records[bucket][subject] || {
     bestScore: 0,
     bestStreak: 0,
     bestCorrect: 0,
@@ -276,8 +277,7 @@ function savePersonalRecord(subject, runStats) {
     updatedAt: 0
   };
 
-  const brokeScore = runStats.score > prev.bestScore;
-  records[subject] = {
+  records[bucket][subject] = {
     bestScore: Math.max(prev.bestScore, runStats.score),
     bestStreak: Math.max(prev.bestStreak, runStats.bestStreak),
     bestCorrect: Math.max(prev.bestCorrect, runStats.correctCount),
@@ -288,8 +288,6 @@ function savePersonalRecord(subject, runStats) {
   try {
     localStorage.setItem(STORAGE_KEYS.personalRecords, JSON.stringify(records));
   } catch (_) {}
-
-  return brokeScore;
 }
 
 const ProfileAndLeaderboard = {
@@ -357,13 +355,13 @@ const ProfileAndLeaderboard = {
     }
   },
 
-  async submitGlobalScore(subject, name, runStats) {
+  async submitGlobalScore(bucket, subject, name, runStats) {
     const cleanName = String(name || "").trim().replace(/\s+/g, " ");
     const slug = normalizeNameSlug(cleanName);
     const ownerId = getOwnerId();
     if (!slug || !FIREBASE_CONFIG.enabled || !FIREBASE_CONFIG.databaseURL) return false;
 
-    const path = `leaderboards/${subject}/${slug}`;
+    const path = `leaderboards/${bucket}/${subject}/${slug}`;
     try {
       const res = await fetch(this.dbUrl(path), { cache: "no-store" });
       const current = res.ok ? await res.json() : null;
@@ -392,10 +390,10 @@ const ProfileAndLeaderboard = {
     }
   },
 
-  async fetchGlobalLeaderboard(subject) {
+  async fetchGlobalLeaderboard(bucket, subject) {
     if (!FIREBASE_CONFIG.enabled || !FIREBASE_CONFIG.databaseURL) return [];
     try {
-      const res = await fetch(this.dbUrl(`leaderboards/${subject}`), { cache: "no-store" });
+      const res = await fetch(this.dbUrl(`leaderboards/${bucket}/${subject}`), { cache: "no-store" });
       if (!res.ok) return [];
       const data = await res.json();
       if (!data || typeof data !== "object") return [];
@@ -841,7 +839,7 @@ const state = {
   timeLeft: QUESTION_TIME,
   timerId: null,
   answered: false,
-  mode: "solo",
+  mode: "solo", // "solo" | "solo_zen" | "versus"
   playerName: getSavedPlayerName(),
   nameVerified: false,
   subject: "todas",
@@ -864,6 +862,14 @@ const screens = {
 };
 
 let questionsReady = null;
+
+function isUntimedMode(mode = state.mode) {
+  return mode === "solo_zen";
+}
+
+function getScoreBucket(mode = state.mode) {
+  return isUntimedMode(mode) ? "untimed" : "timed";
+}
 
 function setNameHint(message, kind = "") {
   const el = $("name-status");
@@ -892,22 +898,23 @@ async function ensureNameClaimed(showFeedback = true) {
 }
 
 async function renderLeaderboard() {
-  const subject = $("subject-select") ? $("subject-select").value : "todas";
+  const bucket = $("lb-mode-select") ? $("lb-mode-select").value : "timed";
+  const subject = $("lb-subject-select") ? $("lb-subject-select").value : "todas";
   const listEl = $("leaderboard-list");
-  const labelEl = $("leaderboard-subject-label");
   if (!listEl) return;
 
-  if (labelEl) labelEl.textContent = SUBJECT_LABELS[subject] || subject;
+  const modeLabel = bucket === "untimed" ? "Sin Tiempo" : "Con Tiempo";
+  const subjLabel = SUBJECT_LABELS[subject] || subject;
 
   if (state.leaderboardTab === "personal") {
     const records = getPersonalRecords();
-    const rec = records[subject];
+    const rec = records?.[bucket]?.[subject];
     if (!rec || rec.gamesPlayed === 0) {
-      listEl.innerHTML = `<p class="muted-small">Aún no tienes partidas registradas en ${SUBJECT_LABELS[subject] || subject}.</p>`;
+      listEl.innerHTML = `<p class="muted-small">Aún no tienes partidas en <strong>${modeLabel}</strong> · ${subjLabel}.</p>`;
       return;
     }
     listEl.innerHTML = `
-      <div class="ranking-row"><span><strong>Récord personal</strong> · ${rec.gamesPlayed} partida(s)</span><strong>${rec.bestScore} pts</strong></div>
+      <div class="ranking-row"><span><strong>Récord</strong> · ${rec.gamesPlayed} partida(s)</span><strong>${rec.bestScore} pts</strong></div>
       <div class="ranking-row"><span>Mejor racha</span><strong>${rec.bestStreak}</strong></div>
       <div class="ranking-row"><span>Máx. aciertos</span><strong>${rec.bestCorrect}</strong></div>
     `;
@@ -915,9 +922,9 @@ async function renderLeaderboard() {
   }
 
   listEl.innerHTML = `<p class="muted-small">Cargando ranking global...</p>`;
-  const rows = await ProfileAndLeaderboard.fetchGlobalLeaderboard(subject);
+  const rows = await ProfileAndLeaderboard.fetchGlobalLeaderboard(bucket, subject);
   if (!rows.length) {
-    listEl.innerHTML = `<p class="muted-small">Sin puntuaciones globales todavía en ${SUBJECT_LABELS[subject] || subject}.</p>`;
+    listEl.innerHTML = `<p class="muted-small">Sin marcas en <strong>${modeLabel}</strong> · ${subjLabel}.</p>`;
     return;
   }
 
@@ -944,10 +951,6 @@ function showScreen(name) {
   if (screens[name]) screens[name].classList.remove("hidden");
   syncHostControls();
 
-  if (name === "home") {
-    renderLeaderboard();
-  }
-
   if (name === "game") {
     AudioManager.playTrack("game");
   } else {
@@ -957,6 +960,7 @@ function showScreen(name) {
 
 function setPlayButtonsEnabled(enabled) {
   if ($("btn-solo")) $("btn-solo").disabled = !enabled;
+  if ($("btn-solo-zen")) $("btn-solo-zen").disabled = !enabled;
   if ($("btn-start-versus")) $("btn-start-versus").disabled = !enabled || !MultiplayerAdapter.isHost;
 }
 
@@ -1068,6 +1072,7 @@ async function loadQuestions() {
   }
 
   if ($("btn-solo")) $("btn-solo").disabled = false;
+  if ($("btn-solo-zen")) $("btn-solo-zen").disabled = false;
   syncHostControls();
 }
 
@@ -1109,7 +1114,7 @@ function nextQuestionFromQueue() {
 
 async function startGame(mode, forcedIds = null) {
   try {
-    if (mode === "solo" || (mode === "versus" && !forcedIds)) {
+    if (mode === "solo" || mode === "solo_zen" || (mode === "versus" && !forcedIds)) {
       const nameOk = await ensureNameClaimed(true);
       if (!nameOk) return;
     }
@@ -1151,7 +1156,13 @@ async function startGame(mode, forcedIds = null) {
 
     const badge = $("mode-badge");
     if (badge) {
-      badge.textContent = mode === "versus" ? `Versus · ${MultiplayerAdapter.roomCode || "DEMO"}` : "Solitario ∞";
+      if (mode === "versus") {
+        badge.textContent = `Versus · ${MultiplayerAdapter.roomCode || "DEMO"}`;
+      } else if (mode === "solo_zen") {
+        badge.textContent = "Sin Tiempo ∞";
+      } else {
+        badge.textContent = "Con Tiempo";
+      }
       badge.classList.remove("hidden");
     }
 
@@ -1214,15 +1225,22 @@ function renderQuestion() {
     container.appendChild(btn);
   });
 
-  updateTimerUI();
-  state.timerId = setInterval(() => {
-    state.timeLeft = Math.max(0, state.timeLeft - 0.1);
+  if (isUntimedMode()) {
+    $("hud-timer").textContent = "∞";
+    const fill = $("timer-fill");
+    fill.style.width = "100%";
+    fill.style.background = "var(--primary)";
+  } else {
     updateTimerUI();
-    if (state.timeLeft <= 0) {
-      clearInterval(state.timerId);
-      handleAnswer(-1);
-    }
-  }, 100);
+    state.timerId = setInterval(() => {
+      state.timeLeft = Math.max(0, state.timeLeft - 0.1);
+      updateTimerUI();
+      if (state.timeLeft <= 0) {
+        clearInterval(state.timerId);
+        handleAnswer(-1);
+      }
+    }, 100);
+  }
 }
 
 function updateTimerUI() {
@@ -1246,7 +1264,7 @@ async function handleAnswer(selectedIndex) {
     btn.disabled = true;
   });
 
-  const timedOut = selectedIndex === -1;
+  const timedOut = !isUntimedMode() && selectedIndex === -1;
   const isCorrect = !timedOut && selectedIndex === q.answerIndex;
 
   const feedback = $("feedback-box");
@@ -1257,14 +1275,16 @@ async function handleAnswer(selectedIndex) {
 
   if (isCorrect) {
     if (buttons[selectedIndex]) buttons[selectedIndex].classList.add("correct");
-    const speedBonus = Math.round((state.timeLeft / QUESTION_TIME) * 100);
+    const speedBonus = isUntimedMode() ? 0 : Math.round((state.timeLeft / QUESTION_TIME) * 100);
     state.streak += 1;
     state.bestStreak = Math.max(state.bestStreak, state.streak);
     const streakBonus = (state.streak - 1) * 20;
     earned = 100 + speedBonus + streakBonus;
     state.score += earned;
     state.correctCount += 1;
-    feedback.textContent = `¡Correcto! +${earned} pts (base 100, rapidez +${speedBonus}, racha +${streakBonus}).`;
+    feedback.textContent = isUntimedMode()
+      ? `¡Correcto! +${earned} pts (base 100, racha +${streakBonus}).`
+      : `¡Correcto! +${earned} pts (base 100, rapidez +${speedBonus}, racha +${streakBonus}).`;
   } else {
     if (!timedOut && buttons[selectedIndex]) {
       buttons[selectedIndex].classList.add("wrong");
@@ -1322,8 +1342,9 @@ function renderResultsRanking(reason = "") {
   const liveStatus = $("results-live-status");
 
   if (state.mode !== "versus") {
+    const modeLabel = isUntimedMode() ? "Sin Tiempo" : "Con Tiempo";
     const motivo = reason ? ` · ${reason}` : "";
-    $("results-summary").textContent = `Materia: ${SUBJECT_LABELS[state.subject] || state.subject}${motivo}`;
+    $("results-summary").textContent = `${modeLabel} · ${SUBJECT_LABELS[state.subject] || state.subject}${motivo}`;
     if (liveStatus) liveStatus.classList.add("hidden");
     rankingBox.classList.add("hidden");
     syncHostControls();
@@ -1376,14 +1397,16 @@ async function recordRunScores() {
   if (state.scoresRecordedForRound) return;
   state.scoresRecordedForRound = true;
 
+  const bucket = getScoreBucket();
   const stats = {
     score: state.score,
     bestStreak: state.bestStreak,
     correctCount: state.correctCount
   };
 
-  savePersonalRecord(state.subject, stats);
-  await ProfileAndLeaderboard.submitGlobalScore(state.subject, state.playerName, stats);
+  savePersonalRecord(bucket, state.subject, stats);
+  await ProfileAndLeaderboard.submitGlobalScore(bucket, state.subject, state.playerName, stats);
+  renderLeaderboard();
 }
 
 async function endGame(reason = "") {
@@ -1481,12 +1504,12 @@ if ($("btn-save-name")) {
   });
 }
 
-if ($("subject-select")) {
-  $("subject-select").addEventListener("change", () => {
-    if (screens.home && !screens.home.classList.contains("hidden")) {
-      renderLeaderboard();
-    }
-  });
+if ($("lb-mode-select")) {
+  $("lb-mode-select").addEventListener("change", () => renderLeaderboard());
+}
+
+if ($("lb-subject-select")) {
+  $("lb-subject-select").addEventListener("change", () => renderLeaderboard());
 }
 
 if ($("tab-lb-global")) {
@@ -1508,6 +1531,7 @@ if ($("tab-lb-personal")) {
 }
 
 if ($("btn-solo")) $("btn-solo").addEventListener("click", () => startGame("solo"));
+if ($("btn-solo-zen")) $("btn-solo-zen").addEventListener("click", () => startGame("solo_zen"));
 if ($("btn-multi-open")) {
   $("btn-multi-open").addEventListener("click", async () => {
     const ok = await ensureNameClaimed(true);
