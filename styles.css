@@ -40,6 +40,15 @@ body {
   align-items: start;
 }
 
+.page-layout.ranking-hidden {
+  grid-template-columns: 1fr;
+  max-width: 680px;
+}
+
+.page-layout.ranking-hidden #ranking-sidebar {
+  display: none;
+}
+
 .sidebar-card {
   position: sticky;
   top: 20px;
@@ -120,7 +129,8 @@ body {
   background: rgba(59, 130, 246, 0.12);
 }
 
-.btn-audio.muted {
+.btn-audio.muted,
+.btn-audio.is-off {
   opacity: 0.65;
   color: var(--text-muted);
 }
@@ -291,7 +301,6 @@ body {
   color: #fff;
 }
 
-/* Notas de estado y mensajes de espera */
 .status-note {
   font-size: 0.85rem;
   color: var(--text-muted);
@@ -309,7 +318,6 @@ body {
   border-color: rgba(245, 158, 11, 0.4);
 }
 
-/* Lobby multijugador */
 .lobby-grid {
   display: flex;
   flex-direction: column;
@@ -345,7 +353,6 @@ body {
   word-break: break-word;
 }
 
-/* HUD y barra de tiempo */
 .hud {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -389,7 +396,6 @@ body {
   transition: width 0.1s linear, background 0.2s ease;
 }
 
-/* Barra de puntajes Versus en vivo */
 .versus-bar {
   display: flex;
   flex-wrap: wrap;
@@ -473,7 +479,6 @@ body {
   color: #e2e8f0;
 }
 
-/* Resultados */
 .stats-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
