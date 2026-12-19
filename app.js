@@ -1,8 +1,8 @@
 const QUESTION_TIME = 15; // segundos por pregunta
 
 const OST_TRACKS = {
-  menu: "./OST/The%20Regal%20Waltz.mp3",
-  game: "./OST/Neon%20Heist.mp3"
+  menu: "./OST/The Regal Waltz.mp3",
+  game: "./OST/Neon Heist.mp3"
 };
 
 const AudioManager = {
