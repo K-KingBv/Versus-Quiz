@@ -121,6 +121,11 @@ body {
   color: var(--text-muted);
 }
 
+.name-row {
+  display: flex;
+  gap: 8px;
+}
+
 .field input,
 .field select {
   width: 100%;
@@ -137,6 +142,19 @@ body {
 .field input:focus,
 .field select:focus {
   border-color: var(--primary);
+}
+
+.field-hint {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.field-hint.ok {
+  color: #86efac;
+}
+
+.field-hint.error {
+  color: #fca5a5;
 }
 
 .actions {
@@ -159,6 +177,11 @@ body {
   font-weight: 700;
   cursor: pointer;
   transition: transform 0.08s ease, background 0.2s ease, opacity 0.2s ease;
+}
+
+.btn.compact {
+  padding: 10px 14px;
+  white-space: nowrap;
 }
 
 .btn:active:not(:disabled) {
@@ -203,6 +226,55 @@ body {
 .btn.full {
   width: 100%;
   margin-top: 12px;
+}
+
+/* Ranking global y personal */
+.leaderboard-panel {
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.leaderboard-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.leaderboard-header h3 {
+  font-size: 1.05rem;
+}
+
+.muted-small {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.tabs {
+  display: flex;
+  gap: 6px;
+  background: var(--surface-alt);
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+}
+
+.tab-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  padding: 6px 12px;
+  border-radius: 7px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.tab-btn.active {
+  background: var(--primary);
+  color: #fff;
 }
 
 /* Notas de estado y mensajes de espera */
@@ -449,7 +521,10 @@ body {
     grid-template-columns: 1fr;
   }
 
-  .actions.inline {
+  .actions.inline,
+  .name-row,
+  .leaderboard-header {
     flex-direction: column;
+    align-items: stretch;
   }
 }
