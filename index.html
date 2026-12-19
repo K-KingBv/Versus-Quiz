@@ -18,7 +18,7 @@
 
     <!-- PANTALLA 1: INICIO -->
     <section id="screen-home" class="card">
-      <p class="subtitle">Elige una asignatura y demuestra quién sabe más.</p>
+      <p class="subtitle">Elige una asignatura, guarda tu nombre único y demuestra quién sabe más.</p>
 
       <div class="field">
         <label for="subject-select">Asignatura</label>
@@ -35,8 +35,12 @@
       </div>
 
       <div class="field">
-        <label for="player-name">Tu nombre</label>
-        <input id="player-name" type="text" maxlength="16" placeholder="Ej: Alex" value="Jugador" />
+        <label for="player-name">Tu nombre (único)</label>
+        <div class="name-row">
+          <input id="player-name" type="text" maxlength="16" placeholder="Ej: Alex" value="Jugador" />
+          <button id="btn-save-name" class="btn secondary compact" type="button">Guardar</button>
+        </div>
+        <small id="name-status" class="field-hint">Comprobando disponibilidad...</small>
       </div>
 
       <p id="data-status" class="status-note">Cargando archivos de asignaturas...</p>
@@ -44,6 +48,22 @@
       <div class="actions">
         <button id="btn-solo" class="btn primary" disabled>Jugar Solitario</button>
         <button id="btn-multi-open" class="btn secondary">Modo Versus (Amigos)</button>
+      </div>
+
+      <div class="leaderboard-panel">
+        <div class="leaderboard-header">
+          <div>
+            <h3>Ranking</h3>
+            <span id="leaderboard-subject-label" class="muted-small">Todas (Mixto)</span>
+          </div>
+          <div class="tabs">
+            <button id="tab-lb-global" class="tab-btn active" type="button">Global</button>
+            <button id="tab-lb-personal" class="tab-btn" type="button">Personal</button>
+          </div>
+        </div>
+        <div id="leaderboard-list" class="ranking">
+          <p class="muted-small">Cargando puntuaciones...</p>
+        </div>
       </div>
     </section>
 
