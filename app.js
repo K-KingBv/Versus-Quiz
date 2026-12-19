@@ -222,7 +222,8 @@ const STORAGE_KEYS = {
   ownerId: "trivia_owner_id",
   playerName: "trivia_player_name",
   claimedSlug: "trivia_claimed_name_slug",
-  personalRecords: "trivia_personal_records_v2"
+  personalRecords: "trivia_personal_records_v2",
+  rankingVisible: "trivia_ranking_visible"
 };
 
 function normalizeNameSlug(name) {
@@ -254,6 +255,14 @@ function getSavedPlayerName() {
     return localStorage.getItem(STORAGE_KEYS.playerName) || "Jugador";
   } catch (_) {
     return "Jugador";
+  }
+}
+
+function getSavedRankingVisible() {
+  try {
+    return localStorage.getItem(STORAGE_KEYS.rankingVisible) !== "0";
+  } catch (_) {
+    return true;
   }
 }
 
@@ -844,6 +853,7 @@ const state = {
   nameVerified: false,
   subject: "todas",
   leaderboardTab: "global",
+  rankingPreferredVisible: getSavedRankingVisible(),
   remoteGameLaunched: false,
   lastRoundId: null,
   lastEndReason: "",
@@ -869,6 +879,26 @@ function isUntimedMode(mode = state.mode) {
 
 function getScoreBucket(mode = state.mode) {
   return isUntimedMode(mode) ? "untimed" : "timed";
+}
+
+function applyRankingLayout(visible) {
+  const layout = document.querySelector(".page-layout");
+  const btn = $("btn-ranking-toggle");
+  if (!layout) return;
+
+  layout.classList.toggle("ranking-hidden", !visible);
+  if (btn) {
+    btn.textContent = visible ? "🏆 Ocultar ranking" : "🏆 Ver ranking";
+    btn.classList.toggle("is-off", !visible);
+  }
+}
+
+function setRankingPreference(visible) {
+  state.rankingPreferredVisible = Boolean(visible);
+  try {
+    localStorage.setItem(STORAGE_KEYS.rankingVisible, state.rankingPreferredVisible ? "1" : "0");
+  } catch (_) {}
+  applyRankingLayout(state.rankingPreferredVisible);
 }
 
 function setNameHint(message, kind = "") {
@@ -952,8 +982,13 @@ function showScreen(name) {
   syncHostControls();
 
   if (name === "game") {
+    applyRankingLayout(false);
     AudioManager.playTrack("game");
   } else {
+    applyRankingLayout(state.rankingPreferredVisible);
+    if (name === "home") {
+      renderLeaderboard();
+    }
     AudioManager.playTrack("menu");
   }
 }
@@ -1089,7 +1124,8 @@ function buildProgressiveQueue(pool) {
   const hard = shuffle(pool.filter((q) => q.difficulty === "dificil"));
   const other = shuffle(pool.filter((q) => !DIFFICULTY_ORDER[q.difficulty]));
 
-  return [...other, ...hard, ...medium, ...easy].reverse();
+  // Orden ascendente: fáciles -> medias -> difíciles -> sin etiqueta
+  return [...easy, ...medium, ...hard, ...other];
 }
 
 function refillQuestionQueue(subject, forcedIds = null) {
@@ -1109,7 +1145,7 @@ function nextQuestionFromQueue() {
   if (!state.questionQueue.length) {
     refillQuestionQueue(state.subject);
   }
-  return state.questionQueue.pop() || null;
+  return state.questionQueue.shift() || null;
 }
 
 async function startGame(mode, forcedIds = null) {
@@ -1493,6 +1529,20 @@ MultiplayerAdapter.on("roomUpdate", async ({ roomCode, players, room }) => {
   }
 });
 
+if ($("btn-ranking-toggle")) {
+  $("btn-ranking-toggle").addEventListener("click", () => {
+    const layout = document.querySelector(".page-layout");
+    const isHidden = layout && layout.classList.contains("ranking-hidden");
+    const nextVisible = Boolean(isHidden);
+
+    if (screens.game && !screens.game.classList.contains("hidden")) {
+      applyRankingLayout(nextVisible);
+    } else {
+      setRankingPreference(nextVisible);
+    }
+  });
+}
+
 if ($("btn-audio-toggle")) {
   $("btn-audio-toggle").addEventListener("click", () => AudioManager.toggleMute());
 }
@@ -1656,6 +1706,7 @@ window.addEventListener("beforeunload", cleanupOnUnload);
 if ($("player-name")) {
   $("player-name").value = state.playerName;
 }
+applyRankingLayout(state.rankingPreferredVisible);
 ensureNameClaimed(true);
 renderLeaderboard();
 AudioManager.init();
