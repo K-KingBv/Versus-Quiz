@@ -7,22 +7,28 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <main class="app">
-    <header class="topbar">
-      <h1>Trivia<span>Versus</span></h1>
-      <div class="topbar-actions">
-        <span id="mode-badge" class="badge hidden">Solitario ∞</span>
-        <button id="btn-audio-toggle" class="btn-audio" type="button" aria-label="Activar o silenciar música">🔊 Música</button>
+  <div class="page-layout">
+    <!-- PANEL INDEPENDIENTE DE RANKING (IZQUIERDA) -->
+    <aside id="ranking-sidebar" class="card sidebar-card">
+      <div class="sidebar-header">
+        <h2>Ranking</h2>
+        <div class="tabs">
+          <button id="tab-lb-global" class="tab-btn active" type="button">Global</button>
+          <button id="tab-lb-personal" class="tab-btn" type="button">Personal</button>
+        </div>
       </div>
-    </header>
-
-    <!-- PANTALLA 1: INICIO -->
-    <section id="screen-home" class="card">
-      <p class="subtitle">Elige una asignatura, guarda tu nombre único y demuestra quién sabe más.</p>
 
       <div class="field">
-        <label for="subject-select">Asignatura</label>
-        <select id="subject-select">
+        <label for="lb-mode-select">Modo del ranking</label>
+        <select id="lb-mode-select">
+          <option value="timed">Con Tiempo</option>
+          <option value="untimed">Sin Tiempo (∞)</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label for="lb-subject-select">Asignatura del ranking</label>
+        <select id="lb-subject-select">
           <option value="todas">Todas (Mixto)</option>
           <option value="matematicas">Matemáticas</option>
           <option value="historia">Historia</option>
@@ -34,165 +40,184 @@
         </select>
       </div>
 
-      <div class="field">
-        <label for="player-name">Tu nombre (único)</label>
-        <div class="name-row">
-          <input id="player-name" type="text" maxlength="16" placeholder="Ej: Alex" value="Jugador" />
-          <button id="btn-save-name" class="btn secondary compact" type="button">Guardar</button>
-        </div>
-        <small id="name-status" class="field-hint">Comprobando disponibilidad...</small>
+      <div id="leaderboard-list" class="ranking sidebar-list">
+        <p class="muted-small">Cargando puntuaciones...</p>
       </div>
+    </aside>
 
-      <p id="data-status" class="status-note">Cargando archivos de asignaturas...</p>
-
-      <div class="actions">
-        <button id="btn-solo" class="btn primary" disabled>Jugar Solitario</button>
-        <button id="btn-multi-open" class="btn secondary">Modo Versus (Amigos)</button>
-      </div>
-
-      <div class="leaderboard-panel">
-        <div class="leaderboard-header">
-          <div>
-            <h3>Ranking</h3>
-            <span id="leaderboard-subject-label" class="muted-small">Todas (Mixto)</span>
-          </div>
-          <div class="tabs">
-            <button id="tab-lb-global" class="tab-btn active" type="button">Global</button>
-            <button id="tab-lb-personal" class="tab-btn" type="button">Personal</button>
-          </div>
+    <!-- APLICACIÓN PRINCIPAL -->
+    <main class="app">
+      <header class="topbar">
+        <h1>Trivia<span>Versus</span></h1>
+        <div class="topbar-actions">
+          <span id="mode-badge" class="badge hidden">Solitario ∞</span>
+          <button id="btn-audio-toggle" class="btn-audio" type="button" aria-label="Activar o silenciar música">🔊 Música</button>
         </div>
-        <div id="leaderboard-list" class="ranking">
-          <p class="muted-small">Cargando puntuaciones...</p>
-        </div>
-      </div>
-    </section>
+      </header>
 
-    <!-- PANTALLA 2: LOBBY MULTIJUGADOR -->
-    <section id="screen-lobby" class="card hidden">
-      <h2>Sala Versus</h2>
-      <p class="subtitle">
-        Crea una sala o únete con código. Solo el anfitrión decide cuándo iniciar, repetir o cerrar la sala.
-      </p>
+      <!-- PANTALLA 1: INICIO -->
+      <section id="screen-home" class="card">
+        <p class="subtitle">Elige una asignatura, guarda tu nombre único y demuestra quién sabe más.</p>
 
-      <div class="lobby-grid">
         <div class="field">
-          <label for="room-code">Código de sala</label>
-          <input id="room-code" type="text" maxlength="6" placeholder="EJ: A4K9P2" />
+          <label for="subject-select">Asignatura para jugar</label>
+          <select id="subject-select">
+            <option value="todas">Todas (Mixto)</option>
+            <option value="matematicas">Matemáticas</option>
+            <option value="historia">Historia</option>
+            <option value="ciencias">Ciencias</option>
+            <option value="tecnologia">Tecnología</option>
+            <option value="anime">Anime</option>
+            <option value="videojuegos">Videojuegos</option>
+            <option value="peliculas">Películas</option>
+          </select>
         </div>
-        <div class="actions inline">
-          <button id="btn-create-room" class="btn primary">Crear sala</button>
-          <button id="btn-join-room" class="btn secondary">Unirse</button>
+
+        <div class="field">
+          <label for="player-name">Tu nombre (único)</label>
+          <div class="name-row">
+            <input id="player-name" type="text" maxlength="16" placeholder="Ej: Alex" value="Jugador" />
+            <button id="btn-save-name" class="btn secondary compact" type="button">Guardar</button>
+          </div>
+          <small id="name-status" class="field-hint">Comprobando disponibilidad...</small>
         </div>
-      </div>
 
-      <div id="lobby-status" class="status-box hidden">
-        <div><strong>Sala:</strong> <span id="active-room-code">------</span></div>
-        <div class="players-list" id="lobby-players"></div>
-        <p id="lobby-wait-msg" class="status-note hidden">Esperando a que el anfitrión inicie la partida...</p>
-        <button id="btn-start-versus" class="btn primary full" disabled>Iniciar partida</button>
-      </div>
+        <p id="data-status" class="status-note">Cargando archivos de asignaturas...</p>
 
-      <button id="btn-back-home" class="btn ghost">← Volver</button>
-    </section>
-
-    <!-- PANTALLA 3: JUEGO -->
-    <section id="screen-game" class="card hidden">
-      <div class="hud">
-        <div class="hud-item">
-          <span class="label">Pregunta</span>
-          <strong id="hud-progress">#1</strong>
+        <div class="actions">
+          <button id="btn-solo" class="btn primary" disabled>Jugar Solitario (Con Tiempo)</button>
+          <button id="btn-solo-zen" class="btn secondary" disabled>Jugar Sin Tiempo (∞)</button>
+          <button id="btn-multi-open" class="btn secondary">Modo Versus (Amigos)</button>
         </div>
-        <div class="hud-item">
-          <span class="label">Tiempo</span>
-          <strong id="hud-timer">15s</strong>
+      </section>
+
+      <!-- PANTALLA 2: LOBBY MULTIJUGADOR -->
+      <section id="screen-lobby" class="card hidden">
+        <h2>Sala Versus</h2>
+        <p class="subtitle">
+          Crea una sala o únete con código. Solo el anfitrión decide cuándo iniciar, repetir o cerrar la sala.
+        </p>
+
+        <div class="lobby-grid">
+          <div class="field">
+            <label for="room-code">Código de sala</label>
+            <input id="room-code" type="text" maxlength="6" placeholder="EJ: A4K9P2" />
+          </div>
+          <div class="actions inline">
+            <button id="btn-create-room" class="btn primary">Crear sala</button>
+            <button id="btn-join-room" class="btn secondary">Unirse</button>
+          </div>
         </div>
-        <div class="hud-item">
-          <span class="label">Puntos</span>
-          <strong id="hud-score">0</strong>
+
+        <div id="lobby-status" class="status-box hidden">
+          <div><strong>Sala:</strong> <span id="active-room-code">------</span></div>
+          <div class="players-list" id="lobby-players"></div>
+          <p id="lobby-wait-msg" class="status-note hidden">Esperando a que el anfitrión inicie la partida...</p>
+          <button id="btn-start-versus" class="btn primary full" disabled>Iniciar partida</button>
         </div>
-        <div class="hud-item">
-          <span class="label">Racha</span>
-          <strong id="hud-streak">0</strong>
+
+        <button id="btn-back-home" class="btn ghost">← Volver</button>
+      </section>
+
+      <!-- PANTALLA 3: JUEGO -->
+      <section id="screen-game" class="card hidden">
+        <div class="hud">
+          <div class="hud-item">
+            <span class="label">Pregunta</span>
+            <strong id="hud-progress">#1</strong>
+          </div>
+          <div class="hud-item">
+            <span class="label">Tiempo</span>
+            <strong id="hud-timer">15s</strong>
+          </div>
+          <div class="hud-item">
+            <span class="label">Puntos</span>
+            <strong id="hud-score">0</strong>
+          </div>
+          <div class="hud-item">
+            <span class="label">Racha</span>
+            <strong id="hud-streak">0</strong>
+          </div>
         </div>
-      </div>
 
-      <div class="timer-bar">
-        <div id="timer-fill"></div>
-      </div>
-
-      <div id="versus-scoreboard" class="versus-bar hidden"></div>
-
-      <div class="question-meta">
-        <span id="question-subject" class="pill">Asignatura</span>
-      </div>
-
-      <h2 id="question-text">Cargando pregunta...</h2>
-
-      <div id="options-container" class="options"></div>
-
-      <div id="feedback-box" class="feedback hidden"></div>
-    </section>
-
-    <!-- PANTALLA 3.5: ESPERANDO A LOS DEMÁS (VERSUS) -->
-    <section id="screen-waiting" class="card hidden">
-      <h2>Esperando a los demás jugadores...</h2>
-      <p id="waiting-subtitle" class="subtitle">
-        Ya terminaste tu ronda. En cuanto todos finalicen, verán juntos el marcador final.
-      </p>
-
-      <div class="stats-grid">
-        <div class="stat">
-          <span>Tu puntaje</span>
-          <strong id="waiting-score">0</strong>
+        <div class="timer-bar">
+          <div id="timer-fill"></div>
         </div>
-        <div class="stat">
-          <span>Aciertos</span>
-          <strong id="waiting-correct">0 / 0</strong>
+
+        <div id="versus-scoreboard" class="versus-bar hidden"></div>
+
+        <div class="question-meta">
+          <span id="question-subject" class="pill">Asignatura</span>
         </div>
-        <div class="stat">
-          <span>Mejor racha</span>
-          <strong id="waiting-streak">0</strong>
+
+        <h2 id="question-text">Cargando pregunta...</h2>
+
+        <div id="options-container" class="options"></div>
+
+        <div id="feedback-box" class="feedback hidden"></div>
+      </section>
+
+      <!-- PANTALLA 3.5: ESPERANDO A LOS DEMÁS (VERSUS) -->
+      <section id="screen-waiting" class="card hidden">
+        <h2>Esperando a los demás jugadores...</h2>
+        <p id="waiting-subtitle" class="subtitle">
+          Ya terminaste tu ronda. En cuanto todos finalicen, verán juntos el marcador final.
+        </p>
+
+        <div class="stats-grid">
+          <div class="stat">
+            <span>Tu puntaje</span>
+            <strong id="waiting-score">0</strong>
+          </div>
+          <div class="stat">
+            <span>Aciertos</span>
+            <strong id="waiting-correct">0 / 0</strong>
+          </div>
+          <div class="stat">
+            <span>Mejor racha</span>
+            <strong id="waiting-streak">0</strong>
+          </div>
         </div>
-      </div>
 
-      <div id="waiting-players" class="ranking"></div>
+        <div id="waiting-players" class="ranking"></div>
 
-      <div class="actions">
-        <button id="btn-waiting-leave" class="btn secondary">Salir de la sala</button>
-      </div>
-    </section>
-
-    <!-- PANTALLA 4: RESULTADOS -->
-    <section id="screen-results" class="card hidden">
-      <h2>Partida terminada</h2>
-      <p id="results-summary" class="subtitle"></p>
-      <p id="results-live-status" class="status-note hidden"></p>
-
-      <div class="stats-grid">
-        <div class="stat">
-          <span>Puntaje final</span>
-          <strong id="final-score">0</strong>
+        <div class="actions">
+          <button id="btn-waiting-leave" class="btn secondary">Salir de la sala</button>
         </div>
-        <div class="stat">
-          <span>Aciertos</span>
-          <strong id="final-correct">0 / 0</strong>
+      </section>
+
+      <!-- PANTALLA 4: RESULTADOS -->
+      <section id="screen-results" class="card hidden">
+        <h2>Partida terminada</h2>
+        <p id="results-summary" class="subtitle"></p>
+        <p id="results-live-status" class="status-note hidden"></p>
+
+        <div class="stats-grid">
+          <div class="stat">
+            <span>Puntaje final</span>
+            <strong id="final-score">0</strong>
+          </div>
+          <div class="stat">
+            <span>Aciertos</span>
+            <strong id="final-correct">0 / 0</strong>
+          </div>
+          <div class="stat">
+            <span>Mejor racha</span>
+            <strong id="final-streak">0</strong>
+          </div>
         </div>
-        <div class="stat">
-          <span>Mejor racha</span>
-          <strong id="final-streak">0</strong>
+
+        <div id="final-ranking" class="ranking hidden"></div>
+
+        <p id="results-wait-msg" class="status-note hidden">Esperando a que el anfitrión decida si iniciar otra ronda o cerrar la sala...</p>
+
+        <div class="actions">
+          <button id="btn-replay" class="btn primary">Jugar de nuevo</button>
+          <button id="btn-home" class="btn secondary">Cambiar modo / materia</button>
         </div>
-      </div>
-
-      <div id="final-ranking" class="ranking hidden"></div>
-
-      <p id="results-wait-msg" class="status-note hidden">Esperando a que el anfitrión decida si iniciar otra ronda o cerrar la sala...</p>
-
-      <div class="actions">
-        <button id="btn-replay" class="btn primary">Jugar de nuevo</button>
-        <button id="btn-home" class="btn secondary">Cambiar modo / materia</button>
-      </div>
-    </section>
-  </main>
+      </section>
+    </main>
+  </div>
 
   <script src="app.js"></script>
 </body>
