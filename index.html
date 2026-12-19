@@ -7,21 +7,6 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-
-     <audio id="audioFondo" src="OST/The Regal Waltz.mp3" autoplay loop style="display:none;"></audio>
-
-
-    <script>
-  const audio = document.getElementById('audioFondo');
-  
-  // Intenta reproducir apenas carga
-  audio.play().catch(() => {
-    // Si el navegador lo bloquea, arranca al primer clic o toque en cualquier lado
-    document.addEventListener('click', () => {
-      audio.play();
-    }, { once: true });
-  });
-</script>
   <main class="app">
     <header class="topbar">
       <h1>Trivia<span>Versus</span></h1>
@@ -29,7 +14,6 @@
     </header>
 
     <!-- PANTALLA 1: INICIO -->
-
     <section id="screen-home" class="card">
       <p class="subtitle">Elige una asignatura y demuestra quién sabe más.</p>
 
@@ -124,6 +108,35 @@
       <div id="options-container" class="options"></div>
 
       <div id="feedback-box" class="feedback hidden"></div>
+    </section>
+
+    <!-- PANTALLA 3.5: ESPERANDO A LOS DEMÁS (VERSUS) -->
+    <section id="screen-waiting" class="card hidden">
+      <h2>Esperando a los demás jugadores...</h2>
+      <p id="waiting-subtitle" class="subtitle">
+        Ya terminaste tu ronda. En cuanto todos finalicen, verán juntos el marcador final.
+      </p>
+
+      <div class="stats-grid">
+        <div class="stat">
+          <span>Tu puntaje</span>
+          <strong id="waiting-score">0</strong>
+        </div>
+        <div class="stat">
+          <span>Aciertos</span>
+          <strong id="waiting-correct">0 / 0</strong>
+        </div>
+        <div class="stat">
+          <span>Mejor racha</span>
+          <strong id="waiting-streak">0</strong>
+        </div>
+      </div>
+
+      <div id="waiting-players" class="ranking"></div>
+
+      <div class="actions">
+        <button id="btn-waiting-leave" class="btn secondary">Salir de la sala</button>
+      </div>
     </section>
 
     <!-- PANTALLA 4: RESULTADOS -->
