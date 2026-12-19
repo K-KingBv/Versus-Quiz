@@ -1,5 +1,90 @@
 const QUESTION_TIME = 15; // segundos por pregunta
 
+const OST_TRACKS = {
+  menu: "./OST/The%20Regal%20Waltz.mp3",
+  game: "./OST/Neon%20Heist.mp3"
+};
+
+const AudioManager = {
+  tracks: {},
+  currentKey: null,
+  muted: false,
+  volume: 0.35,
+  initialized: false,
+
+  init() {
+    if (this.initialized) return;
+    Object.entries(OST_TRACKS).forEach(([key, src]) => {
+      const audio = new Audio(encodeURI(decodeURI(src)));
+      audio.loop = true;
+      audio.preload = "auto";
+      audio.volume = this.volume;
+      this.tracks[key] = audio;
+    });
+
+    try {
+      this.muted = localStorage.getItem("trivia_ost_muted") === "1";
+    } catch (_) {
+      this.muted = false;
+    }
+
+    this.initialized = true;
+    this.updateButton();
+  },
+
+  async playTrack(key) {
+    this.init();
+    if (!this.tracks[key]) return;
+
+    if (this.currentKey && this.currentKey !== key) {
+      const prev = this.tracks[this.currentKey];
+      prev.pause();
+      prev.currentTime = 0;
+    }
+
+    this.currentKey = key;
+    if (this.muted) return;
+
+    const target = this.tracks[key];
+    target.volume = this.volume;
+    try {
+      await target.play();
+    } catch (_) {
+      // Autoplay bloqueado hasta la primera interacción del usuario
+    }
+  },
+
+  toggleMute() {
+    this.init();
+    this.muted = !this.muted;
+    try {
+      localStorage.setItem("trivia_ost_muted", this.muted ? "1" : "0");
+    } catch (_) {}
+
+    if (this.muted) {
+      Object.values(this.tracks).forEach((audio) => audio.pause());
+    } else if (this.currentKey) {
+      this.playTrack(this.currentKey);
+    }
+    this.updateButton();
+  },
+
+  retryUnlock() {
+    if (!this.initialized || this.muted || !this.currentKey) return;
+    const active = this.tracks[this.currentKey];
+    if (active && active.paused) {
+      active.play().catch(() => {});
+    }
+  },
+
+  updateButton() {
+    const btn = document.getElementById("btn-audio-toggle");
+    if (!btn) return;
+    btn.textContent = this.muted ? "🔇 Silencio" : "🔊 Música";
+    btn.classList.toggle("muted", this.muted);
+  }
+};
+
 const SUBJECT_FILES = {
   matematicas: "./questions/matematicas.json",
   historia: "./questions/historia.json",
@@ -517,6 +602,12 @@ function showScreen(name) {
   Object.values(screens).forEach((el) => el && el.classList.add("hidden"));
   if (screens[name]) screens[name].classList.remove("hidden");
   syncHostControls();
+
+  if (name === "game") {
+    AudioManager.playTrack("game");
+  } else {
+    AudioManager.playTrack("menu");
+  }
 }
 
 function setPlayButtonsEnabled(enabled) {
@@ -1013,6 +1104,11 @@ MultiplayerAdapter.on("roomUpdate", async ({ roomCode, players, room }) => {
   }
 });
 
+if ($("btn-audio-toggle")) {
+  $("btn-audio-toggle").addEventListener("click", () => AudioManager.toggleMute());
+}
+document.addEventListener("pointerdown", () => AudioManager.retryUnlock(), { once: false });
+
 if ($("btn-solo")) $("btn-solo").addEventListener("click", () => startGame("solo"));
 if ($("btn-multi-open")) {
   $("btn-multi-open").addEventListener("click", () => {
@@ -1125,4 +1221,6 @@ function cleanupOnUnload() {
 window.addEventListener("pagehide", cleanupOnUnload);
 window.addEventListener("beforeunload", cleanupOnUnload);
 
+AudioManager.init();
+AudioManager.playTrack("menu");
 questionsReady = loadQuestions();
