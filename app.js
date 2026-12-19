@@ -65,6 +65,7 @@ const MultiplayerAdapter = {
   playerId: null,
   isHost: false,
   players: [],
+  roomStatus: "lobby",
   listeners: [],
   pollTimer: null,
   syncInFlight: false,
@@ -127,6 +128,7 @@ const MultiplayerAdapter = {
     this.roomCode = null;
     this.isHost = false;
     this.players = [];
+    this.roomStatus = "lobby";
     state.remoteGameLaunched = false;
     state.lastRoundId = null;
     state.lastEndReason = "";
@@ -168,6 +170,7 @@ const MultiplayerAdapter = {
       });
       this.roomCode = code;
       this.isHost = true;
+      this.roomStatus = "lobby";
       this.players = [host];
       this.bindRoomPolling();
       return { roomCode: code, players: this.players };
@@ -175,6 +178,7 @@ const MultiplayerAdapter = {
 
     this.roomCode = code;
     this.isHost = true;
+    this.roomStatus = "lobby";
     this.players = [host, { id: "bot", name: "Rival (Demo)", score: 0, finished: true, isHost: false }];
     return { roomCode: code, players: this.players };
   },
@@ -208,6 +212,7 @@ const MultiplayerAdapter = {
       });
       this.roomCode = cleanCode;
       this.isHost = false;
+      this.roomStatus = room.status || "lobby";
       this.players = [...this.normalizePlayers(room.players), member];
       this.bindRoomPolling();
       await this.refreshRoomNow();
@@ -216,6 +221,7 @@ const MultiplayerAdapter = {
 
     this.roomCode = cleanCode;
     this.isHost = false;
+    this.roomStatus = "lobby";
     this.players = [{ id: "host", name: "Anfitrión", score: 0, finished: true, isHost: true }, member];
     return { roomCode: cleanCode, players: this.players };
   },
@@ -246,6 +252,21 @@ const MultiplayerAdapter = {
       } catch (err) {
         console.warn("No se pudo actualizar estado del jugador en Firebase:", err);
       }
+    }
+  },
+
+  async setRoomStatus(status) {
+    if (!this.isHost || !this.roomCode) return;
+    if (!FIREBASE_CONFIG.enabled || !FIREBASE_CONFIG.databaseURL) return;
+    try {
+      await fetch(this.roomUrl(this.roomCode), {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status, updatedAt: Date.now() })
+      });
+      this.roomStatus = status;
+    } catch (err) {
+      console.warn("No se pudo actualizar el estado de la sala:", err);
     }
   },
 
@@ -296,7 +317,7 @@ const MultiplayerAdapter = {
     const latestPlayers = this.normalizePlayers(latest.players);
     if (!latestPlayers.length || !latestPlayers.every((p) => p.finished === true)) {
       this.players = latestPlayers;
-      renderResultsRanking(state.lastEndReason);
+      renderWaitingScreen();
       return false;
     }
 
@@ -413,6 +434,7 @@ const MultiplayerAdapter = {
       this.emit("roomClosed", { reason: "La sesión de anfitrión finalizó." });
       return;
     }
+    this.roomStatus = room.status || "lobby";
     this.players = list;
     this.emit("roomUpdate", { roomCode: this.roomCode, players: this.players, room });
   },
@@ -466,7 +488,8 @@ const state = {
   subject: "todas",
   remoteGameLaunched: false,
   lastRoundId: null,
-  lastEndReason: ""
+  lastEndReason: "",
+  resultsShownForRound: false
 };
 
 const $ = (id) => document.getElementById(id);
@@ -475,6 +498,7 @@ const screens = {
   home: $("screen-home"),
   lobby: $("screen-lobby"),
   game: $("screen-game"),
+  waiting: $("screen-waiting"),
   results: $("screen-results")
 };
 
@@ -527,6 +551,11 @@ function syncHostControls() {
     }
   }
 
+  const btnWaitingLeave = $("btn-waiting-leave");
+  if (btnWaitingLeave) {
+    btnWaitingLeave.textContent = isHost ? "Cerrar sala y volver" : "Salir de la sala";
+  }
+
   const btnReplay = $("btn-replay");
   const resultsWait = $("results-wait-msg");
   const btnHome = $("btn-home");
@@ -538,18 +567,10 @@ function syncHostControls() {
       resultsWait.classList.add("hidden");
       if (btnHome) btnHome.textContent = "Cambiar modo / materia";
     } else if (isHost) {
-      const allFinished = areAllVersusPlayersFinished();
-      const pendingPlayers = getPendingVersusPlayers();
-      const pendingNames = pendingPlayers.map((p) => p.name).join(", ");
       btnReplay.classList.remove("hidden");
-      btnReplay.disabled = !allFinished;
-      btnReplay.textContent = allFinished
-        ? "Iniciar nueva ronda"
-        : `Esperando (${pendingPlayers.length} jugando)...`;
-      resultsWait.classList.toggle("hidden", allFinished);
-      resultsWait.textContent = allFinished
-        ? ""
-        : `No puedes iniciar otra ronda hasta que terminen: ${pendingNames || "otros jugadores"}.`;
+      btnReplay.disabled = false;
+      btnReplay.textContent = "Iniciar nueva ronda";
+      resultsWait.classList.add("hidden");
       if (btnHome) btnHome.textContent = "Cerrar sala";
     } else {
       btnReplay.classList.add("hidden");
@@ -668,6 +689,7 @@ async function startGame(mode, forcedIds = null) {
     state.streak = 0;
     state.bestStreak = 0;
     state.lastEndReason = "";
+    state.resultsShownForRound = false;
 
     if (mode === "versus") {
       if (!FIREBASE_CONFIG.enabled) {
@@ -828,6 +850,32 @@ async function handleAnswer(selectedIndex) {
   }, 1500);
 }
 
+function renderWaitingScreen() {
+  const players = MultiplayerAdapter.players || [];
+  const pending = getPendingVersusPlayers();
+  const myId = MultiplayerAdapter.modeLocalId();
+
+  $("waiting-score").textContent = state.score;
+  $("waiting-correct").textContent = `${state.correctCount} / ${state.questionNumber}`;
+  $("waiting-streak").textContent = state.bestStreak;
+
+  if (pending.length > 0) {
+    const names = pending.map((p) => p.name).join(", ");
+    $("waiting-subtitle").textContent = `Esperando a que terminen: ${names}...`;
+  } else {
+    $("waiting-subtitle").textContent = "Todos terminaron. Cargando marcador final...";
+  }
+
+  const sorted = [...players].sort((a, b) => (b.score || 0) - (a.score || 0));
+  $("waiting-players").innerHTML = sorted
+    .map((p, i) => {
+      const estado = p.finished === true ? "Listo" : "Jugando...";
+      const isMe = p.id === myId ? " (Tú)" : "";
+      return `<div class="ranking-row"><span><strong>#${i + 1}</strong> ${p.name}${isMe}${p.isHost ? " 👑" : ""} <small>(${estado})</small></span><strong>${Number(p.score) || 0} pts</strong></div>`;
+    })
+    .join("");
+}
+
 function renderResultsRanking(reason = "") {
   const rankingBox = $("final-ranking");
   const liveStatus = $("results-live-status");
@@ -842,70 +890,68 @@ function renderResultsRanking(reason = "") {
   }
 
   const players = MultiplayerAdapter.players || [];
-  const pendingPlayers = getPendingVersusPlayers();
-  const allFinished = areAllVersusPlayersFinished();
-
-  const sorted = [...players].sort((a, b) => {
-    if ((b.score || 0) !== (a.score || 0)) return (b.score || 0) - (a.score || 0);
-    return Number(b.finished === true) - Number(a.finished === true);
-  });
-
+  const sorted = [...players].sort((a, b) => (b.score || 0) - (a.score || 0));
   const myId = MultiplayerAdapter.modeLocalId();
   const me = sorted.find((p) => p.id === myId);
   if (me && $("final-score")) {
-    $("final-score").textContent = me.score ?? state.score;
+    $("final-score").textContent = Number(me.score) || 0;
   }
 
   const winner = sorted[0] || { name: state.playerName, score: state.score };
   const motivo = reason ? ` · ${reason}` : "";
+  $("results-summary").textContent = `Ganador de la sala ${MultiplayerAdapter.roomCode}: ${winner.name}${motivo}`;
 
-  if (allFinished) {
-    $("results-summary").textContent = `Ganador de la sala ${MultiplayerAdapter.roomCode}: ${winner.name}${motivo}`;
-    if (liveStatus) {
-      liveStatus.textContent = "Todos terminaron. Tabla final y posiciones actualizadas.";
-      liveStatus.classList.remove("hidden");
-      liveStatus.classList.remove("warn");
-    }
-  } else {
-    const names = pendingPlayers.map((p) => p.name).join(", ");
-    $("results-summary").textContent = `Sala ${MultiplayerAdapter.roomCode} · Posiciones en vivo${motivo}`;
-    if (liveStatus) {
-      liveStatus.textContent = `Aún en partida: ${names || "otros jugadores"}...`;
-      liveStatus.classList.remove("hidden");
-      liveStatus.classList.add("warn");
-    }
+  if (liveStatus) {
+    liveStatus.textContent = "Todos los jugadores terminaron. Puntajes finales sincronizados.";
+    liveStatus.classList.remove("hidden");
+    liveStatus.classList.remove("warn");
   }
 
   rankingBox.classList.remove("hidden");
   rankingBox.innerHTML = sorted
     .map((p, i) => {
-      const badge = p.finished === true ? "Listo" : "Jugando...";
       const isMe = p.id === myId ? " (Tú)" : "";
-      const safeScore = Number(p.score) || 0;
-      return `<div class="ranking-row"><span><strong>#${i + 1}</strong> ${p.name}${isMe}${p.isHost ? " 👑" : ""} <small>(${badge})</small></span><strong>${safeScore} pts</strong></div>`;
+      return `<div class="ranking-row"><span><strong>#${i + 1}</strong> ${p.name}${isMe}${p.isHost ? " 👑" : ""}</span><strong>${Number(p.score) || 0} pts</strong></div>`;
     })
     .join("");
 
   syncHostControls();
 }
 
-async function endGame(reason = "") {
-  clearInterval(state.timerId);
-  state.lastEndReason = reason;
-
-  if (state.mode === "versus") {
-    await MultiplayerAdapter.setPlayerMatchState({
-      score: state.score,
-      finished: true
-    });
+function openResultsScreen() {
+  if (state.resultsShownForRound) {
+    renderResultsRanking(state.lastEndReason);
+    return;
   }
-
+  state.resultsShownForRound = true;
   showScreen("results");
   $("final-score").textContent = state.score;
   $("final-correct").textContent = `${state.correctCount} / ${state.questionNumber}`;
   $("final-streak").textContent = state.bestStreak;
+  renderResultsRanking(state.lastEndReason);
+}
 
-  renderResultsRanking(reason);
+async function endGame(reason = "") {
+  clearInterval(state.timerId);
+  state.lastEndReason = reason;
+
+  if (state.mode !== "versus") {
+    openResultsScreen();
+    return;
+  }
+
+  await MultiplayerAdapter.setPlayerMatchState({
+    score: state.score,
+    finished: true
+  });
+
+  if (areAllVersusPlayersFinished()) {
+    await MultiplayerAdapter.setRoomStatus("finished");
+    openResultsScreen();
+  } else {
+    showScreen("waiting");
+    renderWaitingScreen();
+  }
 }
 
 function renderLobbyPlayers(roomCode, players) {
@@ -927,12 +973,22 @@ MultiplayerAdapter.on("roomClosed", ({ reason }) => {
   showScreen("home");
 });
 
-MultiplayerAdapter.on("roomUpdate", ({ roomCode, players, room }) => {
+MultiplayerAdapter.on("roomUpdate", async ({ roomCode, players, room }) => {
   if (screens.lobby && !screens.lobby.classList.contains("hidden")) {
     renderLobbyPlayers(roomCode, players);
   }
   if (state.mode === "versus" && screens.game && !screens.game.classList.contains("hidden")) {
     renderVersusBar();
+  }
+  if (state.mode === "versus" && screens.waiting && !screens.waiting.classList.contains("hidden")) {
+    renderWaitingScreen();
+    if (areAllVersusPlayersFinished()) {
+      if (MultiplayerAdapter.isHost && room?.status !== "finished") {
+        await MultiplayerAdapter.setRoomStatus("finished");
+      }
+      openResultsScreen();
+      return;
+    }
   }
   if (state.mode === "versus" && screens.results && !screens.results.classList.contains("hidden")) {
     renderResultsRanking(state.lastEndReason);
@@ -940,6 +996,7 @@ MultiplayerAdapter.on("roomUpdate", ({ roomCode, players, room }) => {
 
   const isWaitingScreen =
     (screens.lobby && !screens.lobby.classList.contains("hidden")) ||
+    (screens.waiting && !screens.waiting.classList.contains("hidden")) ||
     (screens.results && !screens.results.classList.contains("hidden"));
 
   if (
@@ -974,6 +1031,16 @@ if ($("btn-back-home")) {
   });
 }
 
+if ($("btn-waiting-leave")) {
+  $("btn-waiting-leave").addEventListener("click", async () => {
+    clearInterval(state.timerId);
+    await MultiplayerAdapter.leaveOrCloseRoom();
+    state.mode = "solo";
+    if ($("mode-badge")) $("mode-badge").classList.add("hidden");
+    showScreen("home");
+  });
+}
+
 if ($("btn-home")) {
   $("btn-home").addEventListener("click", async () => {
     clearInterval(state.timerId);
@@ -992,7 +1059,8 @@ if ($("btn-replay")) {
       if (!MultiplayerAdapter.isHost) return;
       await MultiplayerAdapter.refreshRoomNow();
       if (!areAllVersusPlayersFinished()) {
-        renderResultsRanking(state.lastEndReason);
+        showScreen("waiting");
+        renderWaitingScreen();
         return;
       }
       state.remoteGameLaunched = false;
