@@ -40,6 +40,7 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 10px;
   margin-bottom: 16px;
 }
 
@@ -53,6 +54,12 @@ body {
   color: var(--primary);
 }
 
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .badge {
   background: rgba(59, 130, 246, 0.16);
   color: #93c5fd;
@@ -61,6 +68,28 @@ body {
   border-radius: 999px;
   font-size: 0.8rem;
   font-weight: 600;
+}
+
+.btn-audio {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.2s ease, background 0.2s ease, opacity 0.2s ease;
+}
+
+.btn-audio:hover {
+  border-color: var(--primary);
+  background: rgba(59, 130, 246, 0.12);
+}
+
+.btn-audio.muted {
+  opacity: 0.65;
+  color: var(--text-muted);
 }
 
 .card {
